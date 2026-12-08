@@ -15,7 +15,7 @@ const ndjson = (events: object[]) => strToU8(events.map((e) => JSON.stringify(e)
 const ERROR_MSG =
   "TimeoutError: locator.click: Timeout 5000ms exceeded.\nCall log:\n\u001b[2m  - waiting for getByRole('button', { name: 'Войти' })\u001b[22m\n";
 
-function buildTrace({ withErrorContext = true } = {}): Uint8Array {
+function buildTrace({ withErrorContext = true, softErrorWithSameStack = false } = {}): Uint8Array {
   const testTrace = [
     { version: 9, type: 'context-options', origin: 'testRunner', playwrightVersion: '1.63.0', monotonicTime: 1000, wallTime: 1, testTimeout: 30000 },
     { type: 'before', callId: 'hook@1', stepId: 'hook@1', startTime: 1000, class: 'Test', method: 'hook', title: 'Before Hooks', params: {}, stack: [{ file: 'project#chromium', line: 0, column: 0 }] },
@@ -51,6 +51,19 @@ function buildTrace({ withErrorContext = true } = {}): Uint8Array {
         { file: SPEC, line: 2, column: 3 },
       ],
     },
+    // Вторая soft-ошибка с тем же стеком — стек и исходник не должны повторяться
+    ...(softErrorWithSameStack
+      ? [
+          {
+            type: 'error',
+            message: 'Error: expect(locator).toBeVisible() failed',
+            stack: [
+              { file: PAGE, line: 3, column: 5, function: 'LoginPage.submit' },
+              { file: SPEC, line: 2, column: 3 },
+            ],
+          },
+        ]
+      : []),
   ];
 
   const contextTrace = [
@@ -70,6 +83,9 @@ function buildTrace({ withErrorContext = true } = {}): Uint8Array {
     request('GET', 'http://app/api/me?token=abc123&lang=ru', 200, 1200),
     request('POST', 'http://app/api/login', 500, 1440),
     request('POST', 'http://app/api/login', 500, 1445),
+    // Оборванные запросы (status -1): рядом с ошибкой оставляем, далеко от неё — шум
+    request('GET', 'http://app/api/slow', -1, 6400),
+    request('GET', 'http://app/api/aborted-far', -1, 40000),
     request('GET', 'http://app/logo.png', 200, 1210, 'image'),
   ];
 
@@ -131,13 +147,17 @@ test('собирает факты о падении из trace.zip', () => {
   assert.equal(d.lastActions.at(-1)?.step, '1. Логин');
 
   // Сеть: упавшие запросы сгруппированы, секреты в query замаскированы
-  assert.deepEqual(d.network.failed, [{ atMs: 440, method: 'POST', status: 500, url: 'http://app/api/login', count: 2 }]);
+  // nearError — номер ошибки, рядом с упавшим действием которой случился запрос
+  assert.deepEqual(d.network.failed, [
+    { atMs: 440, method: 'POST', status: 500, url: 'http://app/api/login', count: 2, nearError: 1 },
+    { atMs: 5400, method: 'GET', status: -1, url: 'http://app/api/slow', count: 1, nearError: 1 },
+  ]);
   assert.equal(sanitizeUrl('http://u:p@app/api/me?token=abc123&lang=ru'), 'http://app/api/me?token=***&lang=ru');
 
   // Консоль: только ошибки/предупреждения и pageError, с подсчётом повторов
   assert.deepEqual(
-    d.console.map((c) => [c.level, c.text, c.count]),
-    [['error', 'Failed to load resource: 500', 2], ['pageerror', 'boom', 1]],
+    d.console.map((c) => [c.level, c.text, c.count, c.nearError]),
+    [['error', 'Failed to load resource: 500', 2, 1], ['pageerror', 'boom', 1, 1]],
   );
 
   // ARIA-снапшот из error-context: без [ref=...] и без пустых обёрток generic
@@ -216,4 +236,18 @@ test('бюджет: отчёт укладывается в лимит, длин�
   assert.ok(bytes(md) <= budget, `${bytes(md)} > ${budget}`);
   assert.match(md, /# Trace facts/);
   assert.match(md, /omitted/);
+});
+
+test('soft-ошибки с одинаковым стеком: стек и исходник выводятся один раз', () => {
+  const d = digestTrace(buildTrace({ softErrorWithSameStack: true }), 'trace.zip');
+  assert.equal(d.errors.length, 2);
+  const facts = renderMarkdown(d).split('# Trace facts')[1];
+  assert.equal(facts.split('Stack:').length - 1, 1);
+  assert.match(facts, /### Error 2 .*\n\nSame stack and source as error 1\./);
+});
+
+test('пометка near error в таблицах сети и консоли', () => {
+  const facts = renderMarkdown(digestTrace(buildTrace(), 'trace.zip')).split('# Trace facts')[1];
+  assert.match(facts, /\| 0\.4s \| 2 \| POST \| 500 \| http:\/\/app\/api\/login \| error 1 \|/);
+  assert.match(facts, /\| 0\.5s \| 1 \| pageerror \| boom \| error 1 \|/);
 });

@@ -73,6 +73,10 @@ function appendWithinBudget(prefix: string, sections: Section[], budget: number)
   return skipped.length ? out + skippedNote(skipped) : out;
 }
 
+const nearLabel = (error: number | undefined) => (error ? `error ${error}` : '');
+const NEAR_NOTE =
+  '`near: error N` — the event happened from 10 s before the failing action of error N until 2 s after it ended.';
+
 // Строки вида `> 73  |     код` — отмеченная строка в блоке исходника
 const markedLines = (text: string) =>
   new Set([...text.matchAll(/^>\s*(\d+)\s*\|(.*)$/gm)].map((m) => `${m[1]}|${m[2].trim()}`));
@@ -86,7 +90,7 @@ function testSummary(d: Digest): string {
     `- status: ${t.status}, duration: ${sec(t.durationMs)}${t.timeoutMs ? `, timeout: ${sec(t.timeoutMs)}` : ''}`,
     `- playwright: ${t.playwrightVersion ?? '?'}, browser: ${t.browser ?? '?'}, platform: ${t.platform ?? '?'}`,
     `- trace: ${d.source.file} (sha256 ${d.source.sha256.slice(0, 12)}), ${d.stats.steps} steps, ${d.stats.actions} actions, ${d.stats.requests} requests`,
-    `- times are relative to test start`,
+    `- times are relative to test start; ${NEAR_NOTE}`,
   ].join('\n');
 }
 
@@ -99,8 +103,11 @@ function errorsBlock(d: Digest, complement: boolean): string {
     const firstLine = e.message.split('\n')[0].slice(0, 160);
     out.push(complement ? `### Error ${i + 1} at ${sec(e.atMs)}: ${firstLine}` : `### Error ${i + 1} at ${sec(e.atMs)}`);
     if (!complement) out.push(fence(e.message, 'text'));
-    if (e.stack.length) out.push(`Stack:\n${e.stack.map((s) => `- ${s}`).join('\n')}`);
-    for (const s of e.sources) {
+    // Soft-ошибки в цикле часто имеют одинаковый стек — не повторяем его и исходники
+    const sameAs = d.errors.findIndex((other, j) => j < i && other.stack.length && other.stack.join('\n') === e.stack.join('\n'));
+    if (sameAs >= 0) out.push(`Same stack and source as error ${sameAs + 1}.`);
+    else if (e.stack.length) out.push(`Stack:\n${e.stack.map((s) => `- ${s}`).join('\n')}`);
+    for (const s of sameAs >= 0 ? [] : e.sources) {
       const alreadyShown = [...markedLines(s.excerpt)].some((line) => shown.has(line));
       if (!alreadyShown) out.push(`Source \`${s.file}:${s.line}\`:\n${fence(s.excerpt)}`);
     }
@@ -123,11 +130,17 @@ function factSections(d: Digest): Section[] {
         items.map((a, i) => [sec(a.atMs), a.step === items[i - 1]?.step ? '' : a.step, a.title, took(a.durationMs), a.error]),
       ),
     ),
-    section('Failed requests (status >= 400 or no response)', d.network.failed, 'first', (items) =>
-      table(['first at', 'count', 'method', 'status', 'url'], items.map((r) => [sec(r.atMs), r.count, r.method, r.status, r.url])),
+    section('Failed requests (status >= 400; no response only near an error)', d.network.failed, 'first', (items) =>
+      table(
+        ['first at', 'count', 'method', 'status', 'url', 'near'],
+        items.map((r) => [sec(r.atMs), r.count, r.method, r.status, r.url, nearLabel(r.nearError)]),
+      ),
     ),
     section('Console errors and page errors', d.console, 'first', (items) =>
-      table(['first at', 'count', 'level', 'text'], items.map((c) => [sec(c.atMs), c.count, c.level, c.text])),
+      table(
+        ['first at', 'count', 'level', 'text', 'near'],
+        items.map((c) => [sec(c.atMs), c.count, c.level, c.text, nearLabel(c.nearError)]),
+      ),
     ),
     section('Earlier errors that did not fail the test', d.caughtErrors, 'last', (items) =>
       table(['first at', 'count', 'action', 'error'], items.map((e) => [sec(e.firstAtMs), e.count, e.action, e.message])),

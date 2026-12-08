@@ -15,6 +15,9 @@ const LIMITS = {
   textChars: 300,
   urlChars: 200,
   sourceContext: 3,
+  // Окно «рядом с ошибкой»: от 10 с до начала упавшего действия до 2 с после его конца
+  nearBeforeMs: 10_000,
+  nearAfterMs: 2_000,
 };
 
 export interface Digest {
@@ -40,9 +43,10 @@ export interface Digest {
   // action — действие с локатором: без него непонятно, что именно не дождалось
   caughtErrors: { firstAtMs: number; count: number; action: string; message: string }[];
   network: {
-    failed: { atMs: number; method: string; status: number; url: string; count: number }[];
+    // nearError — номер ошибки (с 1), рядом с упавшим действием которой случился запрос
+    failed: { atMs: number; method: string; status: number; url: string; count: number; nearError?: number }[];
   };
-  console: { atMs: number; level: string; text: string; count: number }[];
+  console: { atMs: number; level: string; text: string; count: number; nearError?: number }[];
   // только упавшие шаги и несколько перед ними; skippedBefore — сколько шагов пропущено перед этим
   steps: { depth: number; title: string; durationMs: number; failed: boolean; skippedBefore?: number }[];
   // error-context.md из трейса как есть (переводы строк — LF): его дополняет наш отчёт
@@ -94,14 +98,21 @@ export function sanitizeUrl(raw: string): string {
   return clip(url.toString(), LIMITS.urlChars);
 }
 
-// Группирует одинаковые записи, сохраняя время первого появления и число повторов
-function groupBy<T extends { atMs: number }>(items: T[], key: (item: T) => string): (T & { count: number })[] {
-  const groups = new Map<string, T & { count: number }>();
+// Группирует одинаковые записи: время первого появления, число повторов и времена всех повторов
+function groupBy<T extends { atMs: number }>(
+  items: T[],
+  key: (item: T) => string,
+): (T & { count: number; times: number[] })[] {
+  const groups = new Map<string, T & { count: number; times: number[] }>();
   for (const item of items) {
     const k = key(item);
     const existing = groups.get(k);
-    if (existing) existing.count++;
-    else groups.set(k, { ...item, count: 1 });
+    if (existing) {
+      existing.count++;
+      existing.times.push(item.atMs);
+    } else {
+      groups.set(k, { ...item, count: 1, times: [item.atMs] });
+    }
   }
   return [...groups.values()];
 }
@@ -237,11 +248,20 @@ export function digestTrace(zip: Uint8Array, fileName: string): Digest {
         ? snapshots.at(-1)
         : undefined;
 
+  // Окна вокруг упавших действий: по ним события сети и консоли связываются с ошибками
+  const errorWindows: { error: number; from: number; to: number }[] = [];
   const errors: Digest['errors'] = finalErrors.map((e, index) => {
     const message = cleanMessage(e.message);
     // Время ошибки — конец самого раннего листового шага с тем же текстом ошибки
     const failedStep =
       leaves.find((s) => s.error === message) ?? stepList.find((s) => s.error === message);
+    if (failedStep) {
+      errorWindows.push({
+        error: index + 1,
+        from: rel(failedStep.start) - LIMITS.nearBeforeMs,
+        to: rel(failedStep.end) + LIMITS.nearAfterMs,
+      });
+    }
     const frames = (e.stack ?? []).filter((f) => !f.file.includes('node_modules'));
     return {
       message,
@@ -254,6 +274,10 @@ export function digestTrace(zip: Uint8Array, fileName: string): Digest {
       pageSnapshot: snapshotFor(index),
     };
   });
+
+  // Номер первой ошибки, в окно которой попадает хотя бы одно из событий
+  const nearErrorOf = (times: number[]) =>
+    errorWindows.find((w) => times.some((t) => t >= w.from && t <= w.to))?.error;
 
   const lastStepEnd = Math.max(testStart, ...stepList.map((s) => s.end));
   const failureAtMs = errors.find((e) => e.atMs !== undefined)?.atMs ?? rel(lastStepEnd);
@@ -289,12 +313,20 @@ export function digestTrace(zip: Uint8Array, fileName: string): Digest {
     }))
     .sort((a, b) => a.atMs - b.atMs || a.url.localeCompare(b.url));
 
+  // Запросы без ответа (status -1) обычно оборваны навигацией — оставляем только рядом с ошибкой
   const failedRequests = groupBy(
-    requests.filter((r) => r.status >= 400 || r.status <= 0),
+    requests.filter((r) => r.status >= 400 || (r.status <= 0 && nearErrorOf([r.atMs]) !== undefined)),
     (r) => `${r.method} ${r.status} ${r.url}`,
   )
     .slice(0, LIMITS.failedRequests)
-    .map(({ atMs, method, status, url, count }) => ({ atMs, method, status, url, count }));
+    .map(({ atMs, method, status, url, count, times }) => ({
+      atMs,
+      method,
+      status,
+      url,
+      count,
+      nearError: nearErrorOf(times),
+    }));
 
   const consoleEntries = raw.contextEvents
     .flatMap((e: TraceEvent) => {
@@ -308,7 +340,9 @@ export function digestTrace(zip: Uint8Array, fileName: string): Digest {
       return [];
     })
     .sort((a, b) => a.atMs - b.atMs || a.text.localeCompare(b.text));
-  const consoleGroups = groupBy(consoleEntries, (c) => `${c.level} ${c.text}`).slice(0, LIMITS.console);
+  const consoleGroups = groupBy(consoleEntries, (c) => `${c.level} ${c.text}`)
+    .slice(0, LIMITS.console)
+    .map(({ atMs, level, text, count, times }) => ({ atMs, level, text, count, nearError: nearErrorOf(times) }));
 
   // Структура теста: test.step любой глубины и хуки верхнего уровня
   const depthOf = (step: Step) => {
