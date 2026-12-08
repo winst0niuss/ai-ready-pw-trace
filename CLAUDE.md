@@ -12,7 +12,8 @@ CLI: Playwright `trace.zip` → компактный Markdown/JSON для LLM-а
 
 - Вывод должен быть детерминированным: никаких `Date.now()` и случайностей, у всех сортировок есть вторичный ключ. Проверяется тестами.
 - В вывод не попадают бинарные данные, DOM, заголовки и тела запросов. Новые поля добавляй с лимитом в `LIMITS` (`src/digest.ts`).
-- `traces/` и `trace-digests/` — данные реального проекта, в git не попадают (`.gitignore`).
+- `traces/`, `trace-digests/` и `Новая папка/` (выгрузка артефактов CI) — данные реального проекта, в git не попадают (`.gitignore`).
+- Бюджет `--budget-kb` ограничивает только нашу часть отчёта: `error-context.md` в реальных прогонах занимает до 25 КБ (весь spec в `# Test source`) и не должен вытеснять факты.
 - Node запускает `.ts` напрямую (type stripping): только стираемый синтаксис (без `enum`, `namespace`, parameter properties), импорты с расширением `.ts`.
 - TypeScript закреплён на 6.x: хук проверки качества использует JS API компилятора (`ts.sys`, `readConfigFile`), которого нет в нативном TypeScript 7.
 
@@ -25,4 +26,5 @@ CLI: Playwright `trace.zip` → компактный Markdown/JSON для LLM-а
 - `N-trace.network` — записи `resource-snapshot` в формате HAR плюс `_monotonicTime` и `_resourceType`; status `-1` — запрос без ответа.
 - Монотонное время в `test.trace`, `N-trace.trace` и сети на одной шкале; ноль — `monotonicTime` из `context-options` раннера.
 - `src/<sha1(абсолютный путь)>.<ext>` — исходники из стека.
+- В HTML-отчёте трейсы лежат в `html-report/data/<sha1>.zip` рядом с `.md` (копии error-context) и `.png`; `html-report/trace/` — сам Trace Viewer, трейсов в нём нет. Трейс от постороннего zip отличаем по оглавлению архива: есть `test.trace` или `N-trace.trace`.
 - Вложение `error-context` (text/markdown): ARIA-снапшот лежит либо в секции `# Page snapshot` (одна ошибка, не `expect`), либо отдельным ```` ```yaml ```` блоком после каждой ошибки в `# Error details`. Секцию `# Test source` не читаем.

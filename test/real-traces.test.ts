@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { digestTrace } from '../src/digest.ts';
-import { renderMarkdown } from '../src/render-md.ts';
+import { DEFAULT_BUDGET_BYTES, renderMarkdown } from '../src/render-md.ts';
 
 // Реальные трейсы лежат локально в traces/ и не коммитятся (данные проекта)
 const DIR = path.join(import.meta.dirname, '..', 'traces');
@@ -16,8 +16,10 @@ test('реальные трейсы: детерминированно, комп�
     const second = renderMarkdown(digestTrace(zip, name));
     assert.equal(first, second, `${name}: вывод отличается между запусками`);
     assert.ok(!/[\u0000-\u0008\u000e-\u001f]/.test(first), `${name}: управляющие символы в выводе`);
-    const size = Buffer.byteLength(first, 'utf8');
-    assert.ok(size <= 24 * 1024, `${name}: отчёт больше 24 КБ (${size} байт)`);
+    // error-context от Playwright в бюджет не входит, проверяем только нашу часть
+    const facts = first.includes('\n# Trace facts') ? first.slice(first.indexOf('\n# Trace facts')) : first;
+    const size = Buffer.byteLength(facts, 'utf8');
+    assert.ok(size <= DEFAULT_BUDGET_BYTES, `${name}: наша часть больше бюджета (${size} байт)`);
 
     const digest = digestTrace(zip, name);
     for (const error of digest.errors) {

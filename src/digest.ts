@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readTrace, type NetworkEntry, type StackFrame, type TraceEvent } from './read-trace.ts';
+import { readTrace, zipSource, type NetworkEntry, type StackFrame, type TraceEvent, type TraceSource } from './read-trace.ts';
 
 export const SCHEMA_VERSION = 1;
 
@@ -184,8 +184,10 @@ export function extractPageSnapshots(markdown: string): PageSnapshot[] {
 
 // --- основная функция ---
 
-export function digestTrace(zip: Uint8Array, fileName: string): Digest {
-  const raw = readTrace(zip);
+// Принимает содержимое trace.zip или источник (например, распакованную папку — dirSource)
+export function digestTrace(input: Uint8Array | TraceSource, fileName: string): Digest {
+  const source = input instanceof Uint8Array ? zipSource(input) : input;
+  const raw = readTrace(source);
   const runnerOptions = raw.testEvents.find((e) => e.type === 'context-options');
   const libraryOptions = raw.contextEvents.filter((e) => e.type === 'context-options');
   const testStart = runnerOptions?.monotonicTime ?? 0;
@@ -377,7 +379,7 @@ export function digestTrace(zip: Uint8Array, fileName: string): Digest {
 
   return {
     schemaVersion: SCHEMA_VERSION,
-    source: { file: fileName, sha256: createHash('sha256').update(zip).digest('hex') },
+    source: { file: fileName, sha256: source.sha256() },
     test: {
       title: toPosix(libraryOptions.find((o) => o.title)?.title ?? fileName),
       status: errors.length ? 'failed' : 'passed',

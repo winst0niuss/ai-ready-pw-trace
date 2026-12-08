@@ -1,16 +1,21 @@
 #!/usr/bin/env node
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { digestTrace } from './digest.ts';
+import { findTraces } from './find-traces.ts';
+import { dirSource } from './read-trace.ts';
+import { renderIndex, type IndexEntry } from './render-index.ts';
 import { DEFAULT_BUDGET_BYTES, renderMarkdown } from './render-md.ts';
 
-const USAGE = `Usage: node src/cli.ts <trace.zip | dir>... [--out trace-digests] [--budget-kb 24] [--stdout]
+const USAGE = `Usage: node src/cli.ts <trace.zip | trace dir | artifacts dir>... [--out trace-digests] [--budget-kb 16] [--stdout]
 
-  Turns Playwright trace.zip files into compact reports for LLM agents:
-  <out>/<name>.md (for reading) and <name>.json (for tools).
+  Turns Playwright traces into compact reports for LLM agents:
+  <out>/<name>.md (for reading), <name>.json (for tools) and index.md (the whole run).
+  Accepts trace.zip, an unzipped trace folder, or any folder with artifacts
+  (html-report/data, test-results): traces are found at any depth, other zips are skipped.
   The report is the trace's own error-context.md plus facts it lacks.
-  --budget-kb  size limit of the whole .md report (default ${DEFAULT_BUDGET_BYTES / 1024})
+  --budget-kb  size limit of the facts part; error-context.md is not counted (default ${DEFAULT_BUDGET_BYTES / 1024})
   --stdout     print Markdown to stdout instead of writing files`;
 
 const { values, positionals } = parseArgs({
@@ -34,39 +39,39 @@ if (!Number.isFinite(budgetBytes) || budgetBytes <= 0) {
   process.exit(1);
 }
 
-// Папки раскрываем в отсортированный список *.zip — порядок вывода стабилен
-async function collectZips(inputs: string[]): Promise<string[]> {
-  const result: string[] = [];
-  for (const input of inputs) {
-    if ((await stat(input)).isDirectory()) {
-      const names = (await readdir(input)).filter((n) => n.endsWith('.zip')).sort();
-      result.push(...names.map((n) => path.join(input, n)));
-    } else {
-      result.push(input);
-    }
-  }
-  return result;
+const { traces, skipped } = await findTraces(positionals);
+for (const file of skipped) console.log(`${file}: skipped, not a Playwright trace`);
+if (!traces.length) {
+  console.error('No Playwright traces found.');
+  process.exit(1);
 }
 
 let failed = 0;
-for (const file of await collectZips(positionals)) {
+const entries: IndexEntry[] = [];
+for (const trace of traces) {
   try {
-    const name = path.basename(file, '.zip');
-    const digest = digestTrace(await readFile(file), path.basename(file));
+    const fileName = path.basename(trace.path);
+    const digest =
+      trace.kind === 'dir' ? digestTrace(dirSource(trace.path), fileName) : digestTrace(await readFile(trace.path), fileName);
     const markdown = renderMarkdown(digest, { budgetBytes: budgetBytes });
     if (values.stdout) {
       process.stdout.write(markdown);
       continue;
     }
     await mkdir(values.out, { recursive: true });
-    await writeFile(path.join(values.out, `${name}.md`), markdown);
-    await writeFile(path.join(values.out, `${name}.json`), `${JSON.stringify(digest, null, 2)}\n`);
+    await writeFile(path.join(values.out, `${trace.name}.md`), markdown);
+    await writeFile(path.join(values.out, `${trace.name}.json`), `${JSON.stringify(digest, null, 2)}\n`);
+    entries.push({ name: trace.name, digest });
     const kb = (Buffer.byteLength(markdown, 'utf8') / 1024).toFixed(1);
     const base = digest.errorContext ? 'error-context + facts' : 'no error-context, full digest';
-    console.log(`${file} → ${path.join(values.out, name)}.md  ${digest.test.status}, ${digest.errors.length} error(s), ${kb} KB (${base})`);
+    console.log(`${trace.path} → ${path.join(values.out, trace.name)}.md  ${digest.test.status}, ${digest.errors.length} error(s), ${kb} KB (${base})`);
   } catch (error) {
     failed++;
-    console.error(`${file}: ${error instanceof Error ? error.message : error}`);
+    console.error(`${trace.path}: ${error instanceof Error ? error.message : error}`);
   }
+}
+if (entries.length) {
+  await writeFile(path.join(values.out, 'index.md'), renderIndex(entries));
+  console.log(`${path.join(values.out, 'index.md')}  ${entries.length} trace(s)`);
 }
 process.exit(failed ? 1 : 0);

@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
 import { unzipSync } from 'fflate';
 
 // Поля событий trace v9 (Playwright 1.63), которые мы используем. Формат внутренний и не документирован.
@@ -74,14 +77,49 @@ function parseNdjson<T>(data: Uint8Array | undefined, keep: (line: string) => bo
   return result;
 }
 
-const isContextTrace = (name: string) => /^\d+-trace\.trace$/.test(name);
+export const isContextTrace = (name: string) => /^\d+-trace\.trace$/.test(name);
 const isNetwork = (name: string) => /^\d+-trace\.network$/.test(name);
+// Части, которые мы читаем целиком; всё остальное (resources/, картинки) — только по запросу
+const isTextPart = (name: string) =>
+  name === 'test.trace' || isContextTrace(name) || isNetwork(name) || name.startsWith('src/');
 
-export function readTrace(zip: Uint8Array): RawTrace {
+// Трейс как набор файлов: архив trace.zip или та же структура, распакованная в папку
+export interface TraceSource {
+  // Файлы, имена которых прошли фильтр; имена — пути внутри трейса через '/'
+  read(filter: (name: string) => boolean): Record<string, Uint8Array>;
+  sha256(): string;
+}
+
+export function zipSource(zip: Uint8Array): TraceSource {
+  return {
+    read: (filter) => unzipSync(zip, { filter: ({ name }) => filter(name) }),
+    sha256: () => createHash('sha256').update(zip).digest('hex'),
+  };
+}
+
+export function dirSource(dir: string): TraceSource {
+  // Список файлов с путями через '/' — как в zip, в том числе на Windows
+  const names = (readdirSync(dir, { recursive: true }) as string[])
+    .map((n) => n.split(path.sep).join('/'))
+    .filter((n) => statSync(path.join(dir, n)).isFile())
+    .sort();
+  const read = (filter: (name: string) => boolean) =>
+    Object.fromEntries(names.filter(filter).map((n) => [n, new Uint8Array(readFileSync(path.join(dir, n)))]));
+  return {
+    read,
+    // Хеш по текстовым частям и именам остальных файлов: тяжёлые resources/ не читаем
+    sha256: () => {
+      const hash = createHash('sha256');
+      const texts = read(isTextPart);
+      for (const n of names) hash.update(`${n}\n`).update(texts[n] ?? '');
+      return hash.digest('hex');
+    },
+  };
+}
+
+export function readTrace(source: TraceSource): RawTrace {
   // Первый проход: только текстовые части. resources/, screencast/ и картинки не распаковываем.
-  const files = unzipSync(zip, {
-    filter: ({ name }) => name === 'test.trace' || isContextTrace(name) || isNetwork(name) || name.startsWith('src/'),
-  });
+  const files = source.read(isTextPart);
   // Сортировка имён — для стабильного порядка событий между запусками
   const names = Object.keys(files).sort();
 
@@ -111,7 +149,7 @@ export function readTrace(zip: Uint8Array): RawTrace {
       .map((a) => a.file as string),
   );
   const attachmentFiles = textAttachments.size
-    ? unzipSync(zip, { filter: ({ name }) => textAttachments.has(name) })
+    ? source.read((name) => textAttachments.has(name))
     : {};
   const attachments = new Map(Object.entries(attachmentFiles).map(([name, data]) => [name, decoder.decode(data)]));
 

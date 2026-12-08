@@ -1,7 +1,8 @@
 import type { Digest } from './digest.ts';
 
-// Лимит всего отчёта, включая error-context.md
-export const DEFAULT_BUDGET_BYTES = 24 * 1024;
+// Лимит нашей части отчёта. error-context.md в него не входит: его размер задаёт Playwright
+// (весь spec-файл в # Test source бывает 12–14 КБ), и он не должен вытеснять факты.
+export const DEFAULT_BUDGET_BYTES = 16 * 1024;
 
 export interface RenderOptions {
   budgetBytes?: number;
@@ -51,7 +52,8 @@ function sectionBlock(s: Section, n: number): string {
   return `\n## ${s.title}\n\n${s.render(n)}${note}\n`;
 }
 
-// Добавляет секции по порядку важности; не влезающую — укорачивает, совсем не влезающую — пропускает
+// Добавляет секции по порядку важности; не влезающую — укорачивает, совсем не влезающую — пропускает.
+// prefix — наша обязательная часть (заголовок, ошибки); в бюджет входит вместе с секциями.
 function appendWithinBudget(prefix: string, sections: Section[], budget: number): string {
   const present = sections.filter((x) => x.total > 0);
   const skippedNote = (titles: string[]) => `\n_Sections omitted to fit the budget: ${titles.join('; ')}_\n`;
@@ -163,7 +165,7 @@ export function renderMarkdown(d: Digest, options: RenderOptions = {}): string {
   if (d.errorContext) {
     const ctx = d.errorContext.endsWith('\n') ? d.errorContext : `${d.errorContext}\n`;
     const intro = `\n# Trace facts (pw-trace-dinner)\n\nFacts from the same trace that the sections above do not contain.\n\n${testSummary(d)}\n\n${errorsBlock(d, true)}\n`;
-    return appendWithinBudget(ctx + intro, factSections(d), budget);
+    return ctx + appendWithinBudget(intro, factSections(d), budget);
   }
 
   const intro = `# Playwright trace digest: ${d.test.title}\n\n${testSummary(d)}\n\n${errorsBlock(d, false)}\n`;
