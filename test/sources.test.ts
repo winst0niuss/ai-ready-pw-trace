@@ -55,17 +55,28 @@ test('CLI находит трейсы во вложенных папках ар�
   const out = path.join(root, 'out');
   const stdout = execFileSync('node', ['src/cli.ts', root, '--out', out], { cwd: PROJECT, encoding: 'utf8' });
 
-  assert.deepEqual(
-    readdirSync(out).filter((n) => n.endsWith('.md')).sort(),
-    ['3fdfb152.md', 'index.md', 'login-chromium-retry1.md', 'login-chromium.md', 'unzipped-trace.md'],
-  );
+  // По умолчанию: JSON на каждый трейс и одна сводка index.md на прогон
+  assert.deepEqual(readdirSync(out).sort(), [
+    '3fdfb152.json',
+    'index.md',
+    'login-chromium-retry1.json',
+    'login-chromium.json',
+    'unzipped-trace.json',
+  ]);
   assert.match(stdout, /Instances\.zip: skipped, not a Playwright trace/);
-  assert.ok(readFileSync(path.join(out, 'unzipped-trace.md'), 'utf8').includes('# Trace facts'));
+  assert.ok(JSON.parse(readFileSync(path.join(out, 'unzipped-trace.json'), 'utf8')).errorContext);
 
   // Сводка прогона: все трейсы и группы тестов с одинаковой первой ошибкой в одном месте кода
   const index = readFileSync(path.join(out, 'index.md'), 'utf8');
   assert.match(index, /4 traces: 4 failed, 0 passed/);
   assert.match(index, /## Same first error in several traces/);
   assert.match(index, /4 traces .*login\.page\.ts:3/);
-  assert.match(index, /\[3fdfb152\.md\]\(3fdfb152\.md\)/);
+  assert.match(index, /\[3fdfb152\.json\]\(3fdfb152\.json\)/);
+
+  // --format md: Markdown на каждый трейс вместо JSON, сводка ссылается на .md
+  const outMd = path.join(root, 'out-md');
+  execFileSync('node', ['src/cli.ts', root, '--out', outMd, '--format', 'md'], { cwd: PROJECT });
+  assert.equal(readdirSync(outMd).filter((n) => n.endsWith('.json')).length, 0);
+  assert.ok(readFileSync(path.join(outMd, 'unzipped-trace.md'), 'utf8').includes('# Trace facts'));
+  assert.match(readFileSync(path.join(outMd, 'index.md'), 'utf8'), /\[3fdfb152\.md\]\(3fdfb152\.md\)/);
 });

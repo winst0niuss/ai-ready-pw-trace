@@ -416,3 +416,9 @@ function pickSourceFrames(frames: StackFrame[]): StackFrame[] {
   const spec = frames.find((f) => /\.(spec|test)\.[cm]?[jt]sx?$/.test(f.file));
   return [top, spec].filter((f, i, all): f is StackFrame => !!f && all.findIndex((x) => x === f) === i);
 }
+
+// JSON отчёта для файла: снимок страницы убираем — он уже есть в errorContext целиком
+export function digestToJson(d: Digest): string {
+  const errors = d.errorContext ? d.errors.map(({ pageSnapshot: _, ...rest }) => rest) : d.errors;
+  return `${JSON.stringify({ ...d, errors }, null, 2)}\n`;
+}

@@ -6,7 +6,7 @@ export interface IndexEntry {
 }
 
 const cell = (s: string | number) => String(s).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
-const link = (name: string) => `[${name}.md](${name}.md)`;
+
 const firstLine = (s: string) => s.split('\n')[0].trim().slice(0, 160);
 
 // Место первой ошибки: верхний кадр стека без колонки, например `src/pages/login.page.ts:3`
@@ -15,8 +15,15 @@ function errorPlace(d: Digest): string {
   return top?.match(/^(.*?:\d+):\d+/)?.[1] ?? 'no stack';
 }
 
-// Сводка прогона: агент сначала читает её и выбирает, какие отчёты открыть
-export function renderIndex(entries: IndexEntry[]): string {
+const REPORT_NOTE = {
+  json: 'Each <name>.json holds the trace’s error-context.md (field `errorContext`) plus facts from the trace.',
+  md: 'Each <name>.md is the trace’s error-context.md plus facts from the trace.',
+};
+
+// Сводка прогона: агент сначала читает её и выбирает, какие отчёты открыть.
+// ext — формат отчётов по трейсам, на них ведут ссылки.
+export function renderIndex(entries: IndexEntry[], ext: 'json' | 'md'): string {
+  const link = (name: string) => `[${name}.${ext}](${name}.${ext})`;
   // Упавшие первыми, затем по тесту — ретраи и проекты одного теста оказываются рядом
   const sorted = [...entries].sort(
     (a, b) =>
@@ -39,8 +46,7 @@ export function renderIndex(entries: IndexEntry[]): string {
   const out = [
     '# Playwright run digest',
     '',
-    `${entries.length} traces: ${failed.length} failed, ${entries.length - failed.length} passed. ` +
-      'Each report is the trace’s error-context.md plus facts from the trace.',
+    `${entries.length} traces: ${failed.length} failed, ${entries.length - failed.length} passed. ${REPORT_NOTE[ext]}`,
   ];
   if (repeated.length) {
     out.push('', '## Same first error in several traces', '');

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { digestTrace, extractPageSnapshots, sanitizeUrl } from '../src/digest.ts';
+import { digestToJson, digestTrace, extractPageSnapshots, sanitizeUrl } from '../src/digest.ts';
 import { renderMarkdown } from '../src/render-md.ts';
 import { buildTrace } from './fixture.ts';
 
@@ -164,4 +164,13 @@ test('таймаут теста: время ошибки — момент тай
   assert.equal(d.lastActions.at(-1)?.title, "Click getByRole('button', { name: 'Войти' })");
   // Ошибка прерванного действия получает своё время
   assert.equal(d.errors[1].atMs, 5500);
+});
+
+test('JSON: снимок страницы не дублируется — он уже есть в errorContext', () => {
+  const d = digestTrace(buildTrace(), 'trace.zip');
+  assert.ok(d.errors[0].pageSnapshot);
+  const json = JSON.parse(digestToJson(d));
+  assert.equal(json.errorContext, d.errorContext);
+  assert.equal(json.errors[0].pageSnapshot, undefined);
+  assert.deepEqual(json.lastActions, JSON.parse(JSON.stringify(d.lastActions)));
 });

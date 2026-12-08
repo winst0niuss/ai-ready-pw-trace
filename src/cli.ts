@@ -2,26 +2,29 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { digestTrace } from './digest.ts';
+import { digestToJson, digestTrace } from './digest.ts';
 import { findTraces } from './find-traces.ts';
 import { dirSource } from './read-trace.ts';
 import { renderIndex, type IndexEntry } from './render-index.ts';
 import { DEFAULT_BUDGET_BYTES, renderMarkdown } from './render-md.ts';
 
-const USAGE = `Usage: node src/cli.ts <trace.zip | trace dir | artifacts dir>... [--out trace-digests] [--budget-kb 16] [--stdout]
+const USAGE = `Usage: node src/cli.ts <trace.zip | trace dir | artifacts dir>... [--out trace-digests] [--format json|md] [--budget-kb 16] [--stdout]
 
   Turns Playwright traces into compact reports for LLM agents:
-  <out>/<name>.md (for reading), <name>.json (for tools) and index.md (the whole run).
+  one <out>/<name>.json per trace and index.md for the whole run.
+  --format md  write <name>.md per trace instead of JSON
   Accepts trace.zip, an unzipped trace folder, or any folder with artifacts
   (html-report/data, test-results): traces are found at any depth, other zips are skipped.
   The report is the trace's own error-context.md plus facts it lacks.
-  --budget-kb  size limit of the facts part; error-context.md is not counted (default ${DEFAULT_BUDGET_BYTES / 1024})
-  --stdout     print Markdown to stdout instead of writing files`;
+  --budget-kb  size limit of the facts part in .md; error-context.md is not counted (default ${DEFAULT_BUDGET_BYTES / 1024})
+  --stdout     print Markdown to stdout instead of writing files
+`;
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     out: { type: 'string', default: 'trace-digests' },
+    format: { type: 'string', default: 'json' },
     'budget-kb': { type: 'string', default: String(DEFAULT_BUDGET_BYTES / 1024) },
     stdout: { type: 'boolean', default: false },
     help: { type: 'boolean', short: 'h', default: false },
@@ -36,6 +39,12 @@ if (values.help || !positionals.length) {
 const budgetBytes = Math.round(Number(values['budget-kb']) * 1024);
 if (!Number.isFinite(budgetBytes) || budgetBytes <= 0) {
   console.error(`--budget-kb must be a positive number, got: ${values['budget-kb']}`);
+  process.exit(1);
+}
+
+const format = values.format;
+if (format !== 'json' && format !== 'md') {
+  console.error(`--format must be json or md, got: ${format}`);
   process.exit(1);
 }
 
@@ -58,20 +67,22 @@ for (const trace of traces) {
       process.stdout.write(markdown);
       continue;
     }
+    // Один файл на трейс: JSON (по умолчанию) или Markdown
+    const report = format === 'json' ? digestToJson(digest) : markdown;
+    const reportFile = path.join(values.out, `${trace.name}.${format}`);
     await mkdir(values.out, { recursive: true });
-    await writeFile(path.join(values.out, `${trace.name}.md`), markdown);
-    await writeFile(path.join(values.out, `${trace.name}.json`), `${JSON.stringify(digest, null, 2)}\n`);
+    await writeFile(reportFile, report);
     entries.push({ name: trace.name, digest });
-    const kb = (Buffer.byteLength(markdown, 'utf8') / 1024).toFixed(1);
+    const kb = (Buffer.byteLength(report, 'utf8') / 1024).toFixed(1);
     const base = digest.errorContext ? 'error-context + facts' : 'no error-context, full digest';
-    console.log(`${trace.path} → ${path.join(values.out, trace.name)}.md  ${digest.test.status}, ${digest.errors.length} error(s), ${kb} KB (${base})`);
+    console.log(`${trace.path} → ${reportFile}  ${digest.test.status}, ${digest.errors.length} error(s), ${kb} KB (${base})`);
   } catch (error) {
     failed++;
     console.error(`${trace.path}: ${error instanceof Error ? error.message : error}`);
   }
 }
 if (entries.length) {
-  await writeFile(path.join(values.out, 'index.md'), renderIndex(entries));
+  await writeFile(path.join(values.out, 'index.md'), renderIndex(entries, format));
   console.log(`${path.join(values.out, 'index.md')}  ${entries.length} trace(s)`);
 }
 process.exit(failed ? 1 : 0);

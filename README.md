@@ -13,7 +13,8 @@ npm install
 npm run digest -- AT_Report/                  # папка артефактов прогона → trace-digests/
 npm run digest -- path/to/trace.zip --stdout  # Markdown в stdout, например, чтобы передать агенту
 npm run digest -- AT_Report/ --out out/       # другая папка для результатов
-npm run digest -- AT_Report/ --budget-kb 8    # лимит нашей части отчёта (по умолчанию 16 КБ)
+npm run digest -- AT_Report/ --format md     # Markdown на каждый трейс вместо JSON
+npm run digest -- AT_Report/ --format md --budget-kb 8  # лимит нашей части .md (по умолчанию 16 КБ)
 node ~/Разработка/pw-trace-dinner/src/cli.ts test-results/   # из каталога другого проекта
 ```
 
@@ -23,7 +24,7 @@ node ~/Разработка/pw-trace-dinner/src/cli.ts test-results/   # из к
 - распакованный трейс — папка, в которой лежит `test.trace`;
 - любая папка с артефактами, например `html-report/` или `test-results/`. Трейсы ищутся на любой глубине. Посторонние zip пропускаются с сообщением `skipped, not a Playwright trace`: чтобы отличить их от трейса, читается только оглавление архива.
 
-На выходе для каждого трейса получаются `<имя>.md` и `<имя>.json`, а на весь прогон — сводка `index.md`. В сводке:
+На выходе — по одному файлу на трейс и сводка `index.md` на весь прогон: на 16 падений получается 16 `.json` и 1 `.md`. С `--format md` вместо `.json` пишутся `.md`. В сводке:
 
 - все трейсы: упавшие первыми, ретраи и проекты одного теста рядом;
 - группы трейсов с одинаковой первой ошибкой в одной строке кода — вероятная общая причина.
@@ -49,7 +50,12 @@ node ~/Разработка/pw-trace-dinner/src/cli.ts test-results/   # из к
 
 Чего в отчёте нет никогда: скриншотов, кадров screencast, DOM-снапшотов, `resources/`, заголовков запросов и тел ответов. Значения query-параметров с подозрительными именами (`token`, `code`, `key`, `session` и т. п.) маскируются как `***`.
 
-`.json` содержит те же данные, что и `.md`, по схеме `Digest` из `src/digest.ts`, поле `schemaVersion`.
+`.json` содержит те же данные, что и `.md`, по схеме `Digest` из `src/digest.ts`, поле `schemaVersion`:
+
+- `errorContext` — `error-context.md` от Playwright целиком;
+- остальные поля — факты из трейса. Поле `pageSnapshot` у ошибок в файл не пишется, если снимок уже есть в `errorContext`.
+
+Лимит `--budget-kb` к JSON не применяется: длину списков ограничивают `LIMITS` в `src/digest.ts`. Поэтому `.json` примерно на треть больше `.md`: в прогоне из 16 трейсов это 476 КБ против 359 КБ.
 
 ## Ограничения
 
