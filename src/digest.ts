@@ -6,11 +6,10 @@ export const SCHEMA_VERSION = 1;
 // Лимиты держат отчёт компактным; при росте трейса растёт только счётчик, а не объём
 const LIMITS = {
   lastActions: 15,
-  recentApi: 10,
   failedRequests: 20,
   console: 20,
   caughtErrors: 10,
-  steps: 60,
+  stepContext: 2, // сколько шагов перед упавшим оставить в дереве шагов
   snapshotLines: 200,
   messageChars: 1500,
   textChars: 300,
@@ -38,14 +37,14 @@ export interface Digest {
     pageSnapshot?: PageSnapshot; // ARIA-снапшот страницы в момент этой ошибки
   }[];
   lastActions: { atMs: number; durationMs: number; step?: string; title: string; error?: string }[];
-  caughtErrors: { message: string; count: number; firstAtMs: number }[];
+  // action — действие с локатором: без него непонятно, что именно не дождалось
+  caughtErrors: { firstAtMs: number; count: number; action: string; message: string }[];
   network: {
     failed: { atMs: number; method: string; status: number; url: string; count: number }[];
-    // одинаковые запросы (поллинг) схлопнуты: время последнего и число повторов
-    recentApi: { lastAtMs: number; count: number; method: string; status: number; url: string; durationMs: number }[];
   };
   console: { atMs: number; level: string; text: string; count: number }[];
-  steps: { depth: number; title: string; durationMs: number; failed: boolean }[];
+  // только упавшие шаги и несколько перед ними; skippedBefore — сколько шагов пропущено перед этим
+  steps: { depth: number; title: string; durationMs: number; failed: boolean; skippedBefore?: number }[];
   // error-context.md из трейса как есть (переводы строк — LF): его дополняет наш отчёт
   errorContext?: string;
   stats: { steps: number; actions: number; requests: number };
@@ -273,12 +272,12 @@ export function digestTrace(zip: Uint8Array, fileName: string): Digest {
   const caughtErrors = groupBy(
     leaves
       .filter((s) => s.error && !finalMessages.has(s.error))
-      .map((s) => ({ atMs: rel(s.end), message: firstLine(s.error as string) })),
-    (e) => e.message,
+      .map((s) => ({ atMs: rel(s.end), action: clip(s.title, LIMITS.textChars), message: firstLine(s.error as string) })),
+    (e) => `${e.action}\n${e.message}`,
   )
-    .sort((a, b) => a.atMs - b.atMs || a.message.localeCompare(b.message))
+    .sort((a, b) => a.atMs - b.atMs || a.action.localeCompare(b.action))
     .slice(0, LIMITS.caughtErrors)
-    .map(({ message, count, atMs }) => ({ message, count, firstAtMs: atMs }));
+    .map(({ atMs, count, action, message }) => ({ firstAtMs: atMs, count, action, message }));
 
   const requests = raw.network
     .map((n: NetworkEntry) => ({
@@ -287,7 +286,6 @@ export function digestTrace(zip: Uint8Array, fileName: string): Digest {
       status: n.response.status,
       url: sanitizeUrl(n.request.url),
       durationMs: ms(n.time),
-      type: n._resourceType ?? '',
     }))
     .sort((a, b) => a.atMs - b.atMs || a.url.localeCompare(b.url));
 
@@ -297,15 +295,6 @@ export function digestTrace(zip: Uint8Array, fileName: string): Digest {
   )
     .slice(0, LIMITS.failedRequests)
     .map(({ atMs, method, status, url, count }) => ({ atMs, method, status, url, count }));
-
-  // Идём с конца: groupBy сохраняет первую встреченную запись, то есть самую позднюю
-  const recentApi = groupBy(
-    requests.filter((r) => (r.type === 'xhr' || r.type === 'fetch') && r.atMs <= failureAtMs).reverse(),
-    (r) => `${r.method} ${r.status} ${r.url}`,
-  )
-    .slice(0, LIMITS.recentApi)
-    .reverse()
-    .map(({ atMs, count, method, status, url, durationMs }) => ({ lastAtMs: atMs, count, method, status, url, durationMs }));
 
   const consoleEntries = raw.contextEvents
     .flatMap((e: TraceEvent) => {
@@ -329,10 +318,28 @@ export function digestTrace(zip: Uint8Array, fileName: string): Digest {
     }
     return depth;
   };
-  const outline = stepList
-    .filter((s) => s.method === 'test.step' || (s.method === 'hook' && !s.parentId))
-    .slice(0, LIMITS.steps)
-    .map((s) => ({ depth: depthOf(s), title: clip(s.title, LIMITS.textChars), durationMs: ms(s.end - s.start), failed: !!s.error }));
+  const allSteps = stepList.filter((s) => s.method === 'test.step' || (s.method === 'hook' && !s.parentId));
+  // Оставляем упавшие шаги и по stepContext шагов перед каждым: остальное агенту не нужно
+  const kept = new Set<number>();
+  allSteps.forEach((s, i) => {
+    if (s.error) for (let j = Math.max(0, i - LIMITS.stepContext); j <= i; j++) kept.add(j);
+  });
+  const outline: Digest['steps'] = [];
+  let skipped = 0;
+  allSteps.forEach((s, i) => {
+    if (!kept.has(i)) {
+      skipped++;
+      return;
+    }
+    outline.push({
+      depth: depthOf(s),
+      title: clip(s.title, LIMITS.textChars),
+      durationMs: ms(s.end - s.start),
+      failed: !!s.error,
+      skippedBefore: skipped || undefined,
+    });
+    skipped = 0;
+  });
 
   return {
     schemaVersion: SCHEMA_VERSION,
@@ -349,7 +356,7 @@ export function digestTrace(zip: Uint8Array, fileName: string): Digest {
     errors,
     lastActions,
     caughtErrors,
-    network: { failed: failedRequests, recentApi },
+    network: { failed: failedRequests },
     console: consoleGroups,
     steps: outline,
     errorContext: errorContext?.replace(/\r\n/g, '\n'),

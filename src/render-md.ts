@@ -130,16 +130,15 @@ function factSections(d: Digest): Section[] {
       table(['first at', 'count', 'level', 'text'], items.map((c) => [sec(c.atMs), c.count, c.level, c.text])),
     ),
     section('Earlier errors that did not fail the test', d.caughtErrors, 'last', (items) =>
-      table(['first at', 'count', 'message'], items.map((e) => [sec(e.firstAtMs), e.count, e.message])),
+      table(['first at', 'count', 'action', 'error'], items.map((e) => [sec(e.firstAtMs), e.count, e.action, e.message])),
     ),
-    section('Last API requests before failure', d.network.recentApi, 'last', (items) =>
-      table(
-        ['last at', 'count', 'method', 'status', 'took', 'url'],
-        items.map((r) => [sec(r.lastAtMs), r.count, r.method, r.status, took(r.durationMs), r.url]),
-      ),
-    ),
-    section('Test steps', d.steps, 'last', (items) =>
-      items.map((s) => `${'  '.repeat(s.depth)}- ${s.failed ? '✗' : '✓'} ${s.title} (${sec(s.durationMs)})`).join('\n'),
+    section('Failed test steps and the steps right before them', d.steps, 'last', (items) =>
+      items
+        .flatMap((s) => [
+          ...(s.skippedBefore ? [`${'  '.repeat(s.depth)}- … ${s.skippedBefore} passed step(s)`] : []),
+          `${'  '.repeat(s.depth)}- ${s.failed ? '✗' : '✓'} ${s.title} (${sec(s.durationMs)})`,
+        ])
+        .join('\n'),
     ),
   ];
 }

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { strToU8, zipSync } from 'fflate';
-import { digestTrace, extractPageSnapshots } from '../src/digest.ts';
+import { digestTrace, extractPageSnapshots, sanitizeUrl } from '../src/digest.ts';
 import { renderMarkdown } from '../src/render-md.ts';
 
 // Синтетический trace.zip в формате Playwright 1.63 (trace v9)
@@ -20,11 +20,15 @@ function buildTrace({ withErrorContext = true } = {}): Uint8Array {
     { version: 9, type: 'context-options', origin: 'testRunner', playwrightVersion: '1.63.0', monotonicTime: 1000, wallTime: 1, testTimeout: 30000 },
     { type: 'before', callId: 'hook@1', stepId: 'hook@1', startTime: 1000, class: 'Test', method: 'hook', title: 'Before Hooks', params: {}, stack: [{ file: 'project#chromium', line: 0, column: 0 }] },
     { type: 'after', callId: 'hook@1', endTime: 1100 },
+    ...['A', 'B', 'C'].flatMap((title, i) => [
+      { type: 'before', callId: `test.step@s${i}`, stepId: `test.step@s${i}`, startTime: 1050 + i, class: 'Test', method: 'test.step', title, params: {}, stack: [] },
+      { type: 'after', callId: `test.step@s${i}`, endTime: 1051 + i },
+    ]),
     { type: 'before', callId: 'test.step@2', stepId: 'test.step@2', startTime: 1100, class: 'Test', method: 'test.step', title: '1. Логин', params: {}, stack: [] },
     { type: 'before', callId: 'pw:api@3', stepId: 'pw:api@3', parentId: 'test.step@2', startTime: 1200, class: 'Test', method: 'pw:api', title: 'Fill "admin"', params: {}, stack: [] },
     { type: 'after', callId: 'pw:api@3', endTime: 1300 },
     // Пойманная ошибка (try/catch в тесте) — не финальная
-    { type: 'before', callId: 'pw:api@4', stepId: 'pw:api@4', parentId: 'test.step@2', startTime: 1300, class: 'Test', method: 'pw:api', title: 'Wait for selector', params: {}, stack: [] },
+    { type: 'before', callId: 'pw:api@4', stepId: 'pw:api@4', parentId: 'test.step@2', startTime: 1300, class: 'Test', method: 'pw:api', title: 'Wait for selector', subtitle: "locator('#spinner')", params: {}, stack: [] },
     { type: 'after', callId: 'pw:api@4', endTime: 1400, error: { message: 'TimeoutError: page.waitForSelector: Timeout 100ms exceeded.' } },
     { type: 'before', callId: 'pw:api@5', stepId: 'pw:api@5', parentId: 'test.step@2', startTime: 1500, class: 'Test', method: 'pw:api', title: 'Click', subtitle: "getByRole('button', { name: 'Войти' })", params: {}, stack: [] },
     { type: 'after', callId: 'pw:api@5', endTime: 6500, error: { message: ERROR_MSG } },
@@ -67,8 +71,6 @@ function buildTrace({ withErrorContext = true } = {}): Uint8Array {
     request('POST', 'http://app/api/login', 500, 1440),
     request('POST', 'http://app/api/login', 500, 1445),
     request('GET', 'http://app/logo.png', 200, 1210, 'image'),
-    request('POST', 'http://app/api/poll', 200, 1300),
-    request('POST', 'http://app/api/poll', 200, 1350),
   ];
 
   const errorContext = [
@@ -110,27 +112,27 @@ test('собирает факты о падении из trace.zip', () => {
   assert.match(err.sources[0].excerpt, /> 3 \|     await this\.button\.click\(\);/);
   assert.equal(err.sources.at(-1)?.file, 'tests/login.spec.ts');
 
-  // Пойманные ошибки отдельно от финальной
+  // Пойманные ошибки отдельно от финальной, с действием и локатором
+  assert.deepEqual(d.caughtErrors, [
+    { firstAtMs: 400, count: 1, action: "Wait for selector locator('#spinner')", message: 'TimeoutError: page.waitForSelector: Timeout 100ms exceeded.' },
+  ]);
+
+  // Шаги: только упавший и два предыдущих, пропуск отмечен
   assert.deepEqual(
-    d.caughtErrors.map((e) => e.message),
-    ['TimeoutError: page.waitForSelector: Timeout 100ms exceeded.'],
+    d.steps.map((s) => [s.title, s.failed, s.skippedBefore]),
+    [['B', false, 2], ['C', false, undefined], ['1. Логин', true, undefined]],
   );
 
   // Последние действия до падения, упавшее — с ошибкой
   assert.deepEqual(
     d.lastActions.map((a) => a.title),
-    ['Fill "admin"', 'Wait for selector', "Click getByRole('button', { name: 'Войти' })"],
+    ['Fill "admin"', "Wait for selector locator('#spinner')", "Click getByRole('button', { name: 'Войти' })"],
   );
   assert.equal(d.lastActions.at(-1)?.step, '1. Логин');
 
   // Сеть: упавшие запросы сгруппированы, секреты в query замаскированы
   assert.deepEqual(d.network.failed, [{ atMs: 440, method: 'POST', status: 500, url: 'http://app/api/login', count: 2 }]);
-  assert.ok(d.network.recentApi.some((r) => r.url === 'http://app/api/me?token=***&lang=ru'));
-  assert.deepEqual(
-    d.network.recentApi.find((r) => r.url === 'http://app/api/poll'),
-    { lastAtMs: 350, count: 2, method: 'POST', status: 200, url: 'http://app/api/poll', durationMs: 10 },
-  );
-  assert.ok(!d.network.recentApi.some((r) => r.url.includes('logo.png')));
+  assert.equal(sanitizeUrl('http://u:p@app/api/me?token=abc123&lang=ru'), 'http://app/api/me?token=***&lang=ru');
 
   // Консоль: только ошибки/предупреждения и pageError, с подсчётом повторов
   assert.deepEqual(
