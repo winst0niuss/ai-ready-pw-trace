@@ -1,21 +1,38 @@
 {
   "name": "ai-ready-pw-trace",
   "version": "0.1.0",
-  "private": true,
   "description": "Deterministic Playwright trace digests for AI agents: error-context plus the facts it lacks",
+  "keywords": [
+    "playwright",
+    "trace",
+    "e2e",
+    "test-failure-analysis",
+    "llm",
+    "ai-agents"
+  ],
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/winst0niuss/ai-ready-pw-trace.git"
   },
+  "homepage": "https://github.com/winst0niuss/ai-ready-pw-trace#readme",
+  "bugs": "https://github.com/winst0niuss/ai-ready-pw-trace/issues",
   "type": "module",
+  "bin": {
+    "ai-ready-pw-trace": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
   "engines": {
-    "node": ">=23.6"
+    "node": ">=20"
   },
   "scripts": {
     "digest": "node src/cli.ts",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
     "test": "node --test \"test/**/*.test.ts\"",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
     "fflate": "^0.8.4"

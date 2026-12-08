@@ -6,7 +6,9 @@ CLI: Playwright `trace.zip` → компактный Markdown/JSON для LLM-а
 
 - `npm test` — `node:test`; `test/real-traces.test.ts` работает на локальной `traces/*.zip` и пропускается без неё.
 - `npm run typecheck` — `tsc --noEmit`.
-- `npm run digest -- traces/` — сгенерировать отчёты в `trace-digests/`.
+- `npm run digest -- traces/` — сгенерировать отчёты в `trace-digests/` из исходников.
+- `npm run build` — JavaScript в `dist/` (`tsconfig.build.json`: импорты `./x.ts` переписываются в `./x.js`). В npm уходит только `dist/`: Node не запускает `.ts` из `node_modules`.
+- Публикация: поднять `version` в `package.json` → `npm publish` (`prepublishOnly` сам прогонит typecheck, тесты и сборку). Перед публикацией проверь пакет: `npm pack`, установка tgz в пустую папку, `npx ai-ready-pw-trace` на Node 20 (`npx -y node@20 …`) — минимальная версия из `engines`.
 
 ## Правила
 
@@ -15,7 +17,7 @@ CLI: Playwright `trace.zip` → компактный Markdown/JSON для LLM-а
 - Любой текст из трейса, который попадает в вывод (действия, ошибки, консоль), проходит маскирование: `maskParams` для параметров URL, `maskAction` для значений `Fill` в поля секретов.
 - `traces/` и `trace-digests/` — данные реального проекта, в git не попадают (`.gitignore`). Перед коммитом проверяй, что в тестах и документации нет имён, адресов и путей из реальных трейсов: репозиторий публичный.
 - Бюджет `--budget-kb` ограничивает только нашу часть отчёта: `error-context.md` в реальных прогонах занимает до 25 КБ (весь spec в `# Test source`) и не должен вытеснять факты.
-- Node запускает `.ts` напрямую (type stripping): только стираемый синтаксис (без `enum`, `namespace`, parameter properties), импорты с расширением `.ts`.
+- В разработке Node запускает `.ts` напрямую (type stripping): только стираемый синтаксис (без `enum`, `namespace`, parameter properties), импорты с расширением `.ts`. Собранный пакет должен работать на Node ≥ 20: не используй API новее (`engines` в `package.json`).
 - TypeScript закреплён на 6.x: внешние инструменты проверки используют JS API компилятора (`ts.sys`, `readConfigFile`), которого нет в нативном TypeScript 7.
 
 ## Формат trace v9 (Playwright 1.63) — грабли

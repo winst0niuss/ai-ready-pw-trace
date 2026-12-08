@@ -1,0 +1,13 @@
+{
+  // Сборка пакета для npm: Node не запускает .ts из node_modules, поэтому публикуем JavaScript.
+  // Импорты ./x.ts в коде переписываются в ./x.js (rewriteRelativeImportExtensions).
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "allowImportingTsExtensions": false,
+    "rewriteRelativeImportExtensions": true,
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": ["src"]
+}

@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -7,7 +8,7 @@ import { dirSource } from './read-trace.ts';
 import { renderIndex, type IndexEntry } from './render-index.ts';
 import { DEFAULT_BUDGET_BYTES, renderMarkdown } from './render-md.ts';
 
-const USAGE = `Usage: node src/cli.ts <trace.zip | trace dir | artifacts dir>... [--out trace-digests] [--format json|md] [--budget-kb 16] [--stdout]
+const USAGE = `Usage: ai-ready-pw-trace <trace.zip | trace dir | artifacts dir>... [--out trace-digests] [--format json|md] [--budget-kb 16] [--stdout]
 
   Turns Playwright traces into compact reports for LLM agents:
   one <out>/<name>.json per trace and index.md for the whole run.

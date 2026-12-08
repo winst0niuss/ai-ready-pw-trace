@@ -12,24 +12,25 @@
 
 ## Установка
 
-Нужен Node.js ≥ 23.6: он запускает TypeScript без сборки. Пакет не публикуется в npm и через `npm i -g` не ставится, потому что Node не исполняет `.ts` из `node_modules`. Устанавливается клонированием:
+Нужен Node.js ≥ 20. В проект с тестами Playwright:
 
 ```bash
-git clone https://github.com/winst0niuss/ai-ready-pw-trace.git
-cd ai-ready-pw-trace
-npm install
+npm install --save-dev ai-ready-pw-trace
 ```
 
 ## Запуск
 
 ```bash
-npm run digest -- artifacts/                  # папка артефактов прогона → trace-digests/
-npm run digest -- path/to/trace.zip --stdout  # отчёт в stdout, например, чтобы передать агенту
-npm run digest -- artifacts/ --out out/       # другая папка для результатов
-npm run digest -- artifacts/ --format md      # Markdown на каждый трейс вместо JSON
-npm run digest -- artifacts/ --format md --budget-kb 8  # лимит нашей части .md (по умолчанию 16 КБ)
-node /path/to/ai-ready-pw-trace/src/cli.ts test-results/   # из каталога другого проекта
+npx ai-ready-pw-trace playwright-report/                # папка артефактов прогона → trace-digests/
+npx ai-ready-pw-trace test-results/login/trace.zip --stdout  # отчёт в stdout, например, чтобы передать агенту
+npx ai-ready-pw-trace playwright-report/ --out out/     # другая папка для результатов
+npx ai-ready-pw-trace playwright-report/ --format md    # Markdown на каждый трейс вместо JSON
+npx ai-ready-pw-trace playwright-report/ --format md --budget-kb 8  # лимит нашей части .md (по умолчанию 16 КБ)
 ```
+
+Без установки: `npx -y ai-ready-pw-trace playwright-report/`.
+
+Трейсы сохраняются, если в `playwright.config.ts` включено `use: { trace: 'retain-on-failure' }` (или `'on'`, `'on-first-retry'`).
 
 На вход принимаются:
 
@@ -85,12 +86,21 @@ node /path/to/ai-ready-pw-trace/src/cli.ts test-results/   # из каталог
 - Последние действия берутся до **первой** финальной ошибки. Для следующих soft-ошибок есть время, стек и пометки `near` у запросов и консоли.
 - Пути делаются относительными от общего каталога всех файлов из стеков. Если в стеках один файл, путь укорачивается до имени файла.
 
-## Проверки
+## Разработка
+
+Нужен Node.js ≥ 23.6: в разработке TypeScript запускается без сборки.
 
 ```bash
+git clone https://github.com/winst0niuss/ai-ready-pw-trace.git
+cd ai-ready-pw-trace
+npm install
+npm run digest -- path/to/playwright-report/   # запуск из исходников
 npm test           # синтетические трейсы + реальные traces/*.zip, если папка есть
 npm run typecheck
+npm run build      # JavaScript для npm-пакета в dist/
 ```
+
+Пакет в npm содержит только собранный `dist/`. Node не запускает TypeScript из `node_modules`, поэтому публикуется JavaScript.
 
 Папка `traces/` и результаты в `trace-digests/` не попадают в git: в реальных трейсах есть данные тестируемого приложения.
 

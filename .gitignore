@@ -2,3 +2,4 @@ node_modules/
 traces/
 trace-digests/
 .DS_Store
+dist/
