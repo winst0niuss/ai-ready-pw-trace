@@ -90,7 +90,7 @@ test('CLI: trace.zip из текущей папки получает имя па
   writeFileSync(path.join(dir, 'trace.zip'), buildTrace());
   const r = cli(['trace.zip', '--out', 'out'], dir);
   assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(readdirSync(path.join(dir, 'out')).sort(), ['index.md', `${path.basename(dir)}.json`]);
+  assert.deepEqual(readdirSync(path.join(dir, 'out')).sort(), ['index.md', `${path.basename(dir)}.json`].sort());
 });
 
 test('CLI: битый zip среди артефактов пропускается, несуществующий путь — короткая ошибка', () => {
