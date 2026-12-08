@@ -11,7 +11,9 @@ const ndjson = (events: object[]) => strToU8(events.map((e) => JSON.stringify(e)
 const ERROR_MSG =
   "TimeoutError: locator.click: Timeout 5000ms exceeded.\nCall log:\n\u001b[2m  - waiting for getByRole('button', { name: 'Войти' })\u001b[22m\n";
 
-export function buildTrace({ withErrorContext = true, softErrorWithSameStack = false } = {}): Uint8Array {
+export function buildTrace({ withErrorContext = true, softErrorWithSameStack = false, testTimeout = false } = {}): Uint8Array {
+  // При таймауте теста Playwright прерывает текущее действие: его ошибка содержит текст таймаута
+  const clickError = testTimeout ? 'Error: locator.click: Test timeout of 30000ms exceeded.' : ERROR_MSG;
   const testTrace = [
     { version: 9, type: 'context-options', origin: 'testRunner', playwrightVersion: '1.63.0', monotonicTime: 1000, wallTime: 1, testTimeout: 30000 },
     { type: 'before', callId: 'hook@1', stepId: 'hook@1', startTime: 1000, class: 'Test', method: 'hook', title: 'Before Hooks', params: {}, stack: [{ file: 'project#chromium', line: 0, column: 0 }] },
@@ -27,8 +29,17 @@ export function buildTrace({ withErrorContext = true, softErrorWithSameStack = f
     { type: 'before', callId: 'pw:api@4', stepId: 'pw:api@4', parentId: 'test.step@2', startTime: 1300, class: 'Test', method: 'pw:api', title: 'Wait for selector', subtitle: "locator('#spinner')", params: {}, stack: [] },
     { type: 'after', callId: 'pw:api@4', endTime: 1400, error: { message: 'TimeoutError: page.waitForSelector: Timeout 100ms exceeded.' } },
     { type: 'before', callId: 'pw:api@5', stepId: 'pw:api@5', parentId: 'test.step@2', startTime: 1500, class: 'Test', method: 'pw:api', title: 'Click', subtitle: "getByRole('button', { name: 'Войти' })", params: {}, stack: [] },
-    { type: 'after', callId: 'pw:api@5', endTime: 6500, error: { message: ERROR_MSG } },
-    { type: 'after', callId: 'test.step@2', endTime: 6500, error: { message: ERROR_MSG } },
+    { type: 'after', callId: 'pw:api@5', endTime: 6500, error: { message: clickError } },
+    { type: 'after', callId: 'test.step@2', endTime: 6500, error: { message: clickError } },
+    // При таймауте раннер сразу запускает After Hooks (очистку), пока прерванное действие ещё завершается
+    ...(testTimeout
+      ? [
+          { type: 'before', callId: 'hook@9', stepId: 'hook@9', startTime: 5000, class: 'Test', method: 'hook', title: 'After Hooks', params: {}, stack: [] },
+          { type: 'before', callId: 'pw:api@10', stepId: 'pw:api@10', parentId: 'hook@9', startTime: 5100, class: 'Test', method: 'pw:api', title: 'Navigate', subtitle: 'localhost/cleanup', params: {}, stack: [] },
+          { type: 'after', callId: 'pw:api@10', endTime: 5200 },
+          { type: 'after', callId: 'hook@9', endTime: 6550 },
+        ]
+      : []),
     { type: 'before', callId: 'attach@x', stepId: 'attach@x', startTime: 6600, class: 'Test', method: 'test.attach', title: 'Attach', params: {}, stack: [] },
     {
       type: 'after',
@@ -39,9 +50,11 @@ export function buildTrace({ withErrorContext = true, softErrorWithSameStack = f
         { name: 'screenshot', contentType: 'image/png', file: 'attachments/shot' },
       ],
     },
+    // Таймаут теста: первая финальная ошибка — без стека и без шага с тем же текстом
+    ...(testTimeout ? [{ type: 'error', message: '\u001b[31mTest timeout of 30000ms exceeded.\u001b[39m' }] : []),
     {
       type: 'error',
-      message: ERROR_MSG,
+      message: clickError,
       stack: [
         { file: PAGE, line: 3, column: 5, function: 'LoginPage.submit' },
         { file: SPEC, line: 2, column: 3 },

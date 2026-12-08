@@ -71,6 +71,7 @@ interface Step {
 }
 
 const LEAF_METHODS = new Set(['pw:api', 'expect']);
+const TEST_TIMEOUT = /^Test timeout of \d+ms exceeded/;
 
 // --- мелкие помощники для текста ---
 
@@ -252,22 +253,31 @@ export function digestTrace(input: Uint8Array | TraceSource, fileName: string): 
 
   // Окна вокруг упавших действий: по ним события сети и консоли связываются с ошибками
   const errorWindows: { error: number; from: number; to: number }[] = [];
+  const afterHooks = stepList.find((s) => !s.parentId && s.method === 'hook' && s.title === 'After Hooks');
   const errors: Digest['errors'] = finalErrors.map((e, index) => {
     const message = cleanMessage(e.message);
     // Время ошибки — конец самого раннего листового шага с тем же текстом ошибки
     const failedStep =
-      leaves.find((s) => s.error === message) ?? stepList.find((s) => s.error === message);
-    if (failedStep) {
+      leaves.find((s) => s.error === message) ??
+      stepList.find((s) => s.error === message) ??
+      // Таймаут теста: своего шага нет — момент таймаута = начало After Hooks (раннер сдался и запустил очистку).
+      // Прерванное действие завершается позже, и очистка не должна попасть в последние действия.
+      (TEST_TIMEOUT.test(message) ? afterHooks : undefined) ??
+      // Без After Hooks — прерванное действие, в ошибке которого есть этот текст
+      (firstLine(message) ? leaves.find((s) => s.error?.includes(firstLine(message))) : undefined);
+    // Для таймаута ошибка — момент, а не интервал: берём начало After Hooks
+    const span = failedStep && failedStep === afterHooks ? { start: afterHooks.start, end: afterHooks.start } : failedStep;
+    if (span) {
       errorWindows.push({
         error: index + 1,
-        from: rel(failedStep.start) - LIMITS.nearBeforeMs,
-        to: rel(failedStep.end) + LIMITS.nearAfterMs,
+        from: rel(span.start) - LIMITS.nearBeforeMs,
+        to: rel(span.end) + LIMITS.nearAfterMs,
       });
     }
     const frames = (e.stack ?? []).filter((f) => !f.file.includes('node_modules'));
     return {
       message,
-      atMs: failedStep ? rel(failedStep.end) : undefined,
+      atMs: span ? rel(span.end) : undefined,
       stack: frames.map((f) => `${relPath(f.file)}:${f.line}:${f.column}${f.function ? ` ${f.function}` : ''}`),
       sources: pickSourceFrames(frames).flatMap((f) => {
         const text = raw.sources.get(createHash('sha1').update(f.file).digest('hex'));

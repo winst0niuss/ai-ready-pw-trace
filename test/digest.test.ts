@@ -155,3 +155,13 @@ test('пометка near error в таблицах сети и консоли',
   assert.match(facts, /\| 0\.4s \| 2 \| POST \| 500 \| http:\/\/app\/api\/login \| error 1 \|/);
   assert.match(facts, /\| 0\.5s \| 1 \| pageerror \| boom \| error 1 \|/);
 });
+
+test('таймаут теста: время ошибки — момент таймаута (начало After Hooks), очистка не в последних действиях', () => {
+  const d = digestTrace(buildTrace({ testTimeout: true }), 'trace.zip');
+  assert.equal(d.errors[0].message, 'Test timeout of 30000ms exceeded.');
+  assert.equal(d.errors[0].atMs, 4000);
+  // Последнее действие — то, что висело в момент таймаута, а не навигация из очистки
+  assert.equal(d.lastActions.at(-1)?.title, "Click getByRole('button', { name: 'Войти' })");
+  // Ошибка прерванного действия получает своё время
+  assert.equal(d.errors[1].atMs, 5500);
+});

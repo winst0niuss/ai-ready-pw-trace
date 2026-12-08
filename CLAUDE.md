@@ -21,6 +21,7 @@ CLI: Playwright `trace.zip` → компактный Markdown/JSON для LLM-а
 
 - `test.trace` — шаги раннера: `before`/`after` по `callId`, `parentId` строит дерево, `method` ∈ `pw:api | expect | test.step | hook | fixture | test.attach`. Локатор действия лежит в `subtitle`, а не в `title`.
 - Финальные ошибки — события `type: "error"` в `test.trace` (при soft-assert их несколько). `after.error` есть и у пойманных ошибок, и у родительских шагов с тем же текстом.
+- Таймаут теста: первое событие `error` — `Test timeout of Nms exceeded.` без стека и без шага с тем же текстом; второе — прерванное действие (`locator.click: Test timeout…`), оно завершается позже. Момент таймаута — начало верхнеуровневого хука `After Hooks`: раннер сразу запускает очистку, и её действия не должны попасть в «последние действия».
 - В стеках встречаются псевдо-пути (`project#chromium`): при вычислении корня проекта учитываются только абсолютные пути.
 - `N-trace.trace` — события браузерного контекста. Самые тяжёлые строки (`frame-snapshot`, `screencast-frame`, `log`, `input`) отбрасываются по префиксу строки без `JSON.parse`.
 - `N-trace.network` — записи `resource-snapshot` в формате HAR плюс `_monotonicTime` и `_resourceType`; status `-1` — запрос без ответа.
