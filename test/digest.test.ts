@@ -15,7 +15,7 @@ const ndjson = (events: object[]) => strToU8(events.map((e) => JSON.stringify(e)
 const ERROR_MSG =
   "TimeoutError: locator.click: Timeout 5000ms exceeded.\nCall log:\n\u001b[2m  - waiting for getByRole('button', { name: 'Войти' })\u001b[22m\n";
 
-function buildTrace(): Uint8Array {
+function buildTrace({ withErrorContext = true } = {}): Uint8Array {
   const testTrace = [
     { version: 9, type: 'context-options', origin: 'testRunner', playwrightVersion: '1.63.0', monotonicTime: 1000, wallTime: 1, testTimeout: 30000 },
     { type: 'before', callId: 'hook@1', stepId: 'hook@1', startTime: 1000, class: 'Test', method: 'hook', title: 'Before Hooks', params: {}, stack: [{ file: 'project#chromium', line: 0, column: 0 }] },
@@ -74,6 +74,9 @@ function buildTrace(): Uint8Array {
   const errorContext = [
     '# Instructions', '', '- Following Playwright test failed.', '', '# Page snapshot', '', '```yaml',
     '- generic [ref=e1]:', '  - button "Войти" [disabled] [ref=e2] [cursor=pointer]', '```', '',
+    // Playwright кладёт сюда файл верхнего кадра стека
+    '# Test source', '', '```ts', '  1 | class LoginPage {', '  2 |   async submit() {',
+    '> 3 |     await this.button.click();', '  4 |   }', '```', '',
   ].join('\n');
 
   return zipSync({
@@ -82,7 +85,7 @@ function buildTrace(): Uint8Array {
     '0-trace.network': ndjson(network),
     [`src/${sha1(SPEC)}.ts`]: strToU8("test('Логин', async () => {\n  await login.submit();\n});\n"),
     [`src/${sha1(PAGE)}.ts`]: strToU8('class LoginPage {\n  async submit() {\n    await this.button.click();\n  }\n}\n'),
-    'attachments/ctx': strToU8(errorContext),
+    ...(withErrorContext ? { 'attachments/ctx': strToU8(errorContext) } : {}),
     'attachments/shot': new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]),
     'resources/abc.jpeg': new Uint8Array([0xff, 0xd8, 0xff, 0]),
   });
@@ -169,4 +172,46 @@ test('результат детерминирован', () => {
   const b = digestTrace(zip, 'trace.zip');
   assert.deepEqual(a, b);
   assert.equal(renderMarkdown(a), renderMarkdown(b));
+});
+
+const bytes = (s: string) => Buffer.byteLength(s, 'utf8');
+
+test('с error-context: он идёт первым без изменений, дальше только недостающие факты', () => {
+  const d = digestTrace(buildTrace(), 'trace.zip');
+  assert.ok(d.errorContext?.startsWith('# Instructions'));
+  const md = renderMarkdown(d);
+
+  assert.ok(md.startsWith(d.errorContext as string));
+  const facts = md.slice((d.errorContext as string).length);
+  assert.match(facts, /^\n# Trace facts/);
+  // Не дублируем: снапшот, текст ошибки и исходник файла из # Test source
+  assert.ok(!facts.includes('button "Войти"'));
+  assert.ok(!facts.includes('waiting for getByRole'));
+  assert.ok(!facts.includes('login.page.ts:3`'));
+  // Дополняем: стек, строка spec, сеть, консоль, действия
+  assert.match(facts, /tests\/login\.spec\.ts:2:3/);
+  assert.match(facts, /Source `tests\/login\.spec\.ts:2`/);
+  assert.match(facts, /http:\/\/app\/api\/login/);
+  assert.match(facts, /Failed to load resource: 500/);
+  assert.match(facts, /Wait for selector/);
+});
+
+test('без error-context: полный отчёт с текстом ошибки и исходниками', () => {
+  const d = digestTrace(buildTrace({ withErrorContext: false }), 'trace.zip');
+  assert.equal(d.errorContext, undefined);
+  const md = renderMarkdown(d);
+  assert.match(md, /waiting for getByRole/);
+  assert.match(md, /Source `src\/pages\/login\.page\.ts:3`/);
+});
+
+test('бюджет: отчёт укладывается в лимит, длинные таблицы обрезаются с пометкой', () => {
+  const d = digestTrace(buildTrace(), 'trace.zip');
+  const full = renderMarkdown(d);
+  // error-context, заголовок и стеки обязательны; режутся только таблицы фактов
+  const budget = bytes(full) - 150;
+
+  const md = renderMarkdown(d, { budgetBytes: budget });
+  assert.ok(bytes(md) <= budget, `${bytes(md)} > ${budget}`);
+  assert.match(md, /# Trace facts/);
+  assert.match(md, /omitted/);
 });

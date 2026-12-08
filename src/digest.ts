@@ -46,6 +46,8 @@ export interface Digest {
   };
   console: { atMs: number; level: string; text: string; count: number }[];
   steps: { depth: number; title: string; durationMs: number; failed: boolean }[];
+  // error-context.md из трейса как есть (переводы строк — LF): его дополняет наш отчёт
+  errorContext?: string;
   stats: { steps: number; actions: number; requests: number };
 }
 
@@ -350,6 +352,7 @@ export function digestTrace(zip: Uint8Array, fileName: string): Digest {
     network: { failed: failedRequests, recentApi },
     console: consoleGroups,
     steps: outline,
+    errorContext: errorContext?.replace(/\r\n/g, '\n'),
     stats: { steps: stepList.length, actions: leaves.length, requests: requests.length },
   };
 }

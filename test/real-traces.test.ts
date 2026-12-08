@@ -16,7 +16,8 @@ test('реальные трейсы: детерминированно, комп�
     const second = renderMarkdown(digestTrace(zip, name));
     assert.equal(first, second, `${name}: вывод отличается между запусками`);
     assert.ok(!/[\u0000-\u0008\u000e-\u001f]/.test(first), `${name}: управляющие символы в выводе`);
-    assert.ok(first.length < 30_000, `${name}: отчёт слишком большой (${first.length} символов)`);
+    const size = Buffer.byteLength(first, 'utf8');
+    assert.ok(size <= 24 * 1024, `${name}: отчёт больше 24 КБ (${size} байт)`);
 
     const digest = digestTrace(zip, name);
     for (const error of digest.errors) {
