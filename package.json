@@ -2,7 +2,12 @@
   "name": "pw-trace-dinner",
   "version": "0.1.0",
   "private": true,
-  "description": "Детерминированно превращает Playwright trace.zip в компактный отчёт для LLM-агента",
+  "description": "Детерминированно превращает трейсы Playwright в компактные отчёты для LLM-агента",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/winst0niuss/pw-trace-dinner.git"
+  },
   "type": "module",
   "engines": {
     "node": ">=23.6"

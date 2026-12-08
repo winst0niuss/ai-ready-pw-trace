@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { digestToJson, digestTrace, extractPageSnapshots, sanitizeUrl } from '../src/digest.ts';
+import { digestToJson, digestTrace, sanitizeUrl } from '../src/digest.ts';
 import { renderMarkdown } from '../src/render-md.ts';
 import { buildTrace } from './fixture.ts';
 
@@ -55,23 +55,6 @@ test('собирает факты о падении из trace.zip', () => {
     [['error', 'Failed to load resource: 500', 2, 1], ['pageerror', 'boom', 1, 1]],
   );
 
-  // ARIA-снапшот из error-context: без [ref=...] и без пустых обёрток generic
-  assert.equal(err.pageSnapshot?.text, '- button "Войти" [disabled] [cursor=pointer]');
-});
-
-test('снапшоты из error-context: секция Page snapshot или блок после каждой ошибки', () => {
-  const single = '# Error details\n\n```\nTimeoutError\n```\n\n# Page snapshot\n\n```yaml\n- text: A\n```\n';
-  assert.deepEqual(extractPageSnapshots(single).map((s) => s.text), ['- text: A']);
-
-  const perError = [
-    '# Error details', '', '```', 'Error: 1', '```', '', '```yaml', '- text: A', '```', '',
-    '```', 'Error: 2', '```', '', '```yaml', '- generic:', '  - generic [cursor=pointer]:', '    - text: B', '```', '',
-    '# Test source', '', '```ts', "test('x', () => {});", '```',
-  ].join('\r\n');
-  assert.deepEqual(
-    extractPageSnapshots(perError).map((s) => s.text),
-    ['- text: A', '- generic [cursor=pointer]:\n  - text: B'],
-  );
 });
 
 test('не пропускает бинарные данные и секреты в вывод', () => {
@@ -166,11 +149,9 @@ test('таймаут теста: время ошибки — момент тай
   assert.equal(d.errors[1].atMs, 5500);
 });
 
-test('JSON: снимок страницы не дублируется — он уже есть в errorContext', () => {
+test('JSON: те же данные, что в отчёте, включая error-context целиком', () => {
   const d = digestTrace(buildTrace(), 'trace.zip');
-  assert.ok(d.errors[0].pageSnapshot);
   const json = JSON.parse(digestToJson(d));
   assert.equal(json.errorContext, d.errorContext);
-  assert.equal(json.errors[0].pageSnapshot, undefined);
-  assert.deepEqual(json.lastActions, JSON.parse(JSON.stringify(d.lastActions)));
+  assert.deepEqual(json, JSON.parse(JSON.stringify(d)));
 });

@@ -1,4 +1,4 @@
-import type { Digest } from './digest.ts';
+import { cmp, type Digest } from './digest.ts';
 
 export interface IndexEntry {
   name: string; // имя отчёта без .md
@@ -23,15 +23,17 @@ const REPORT_NOTE = {
 // Сводка прогона: агент сначала читает её и выбирает, какие отчёты открыть.
 // ext — формат отчётов по трейсам, на них ведут ссылки.
 export function renderIndex(entries: IndexEntry[], ext: 'json' | 'md'): string {
-  const link = (name: string) => `[${name}.${ext}](${name}.${ext})`;
+  // <…> — ссылка Markdown, которая работает и с пробелами в имени
+  const link = (name: string) => `[${name}.${ext}](<${name}.${ext}>)`;
   // Упавшие первыми, затем по тесту — ретраи и проекты одного теста оказываются рядом
   const sorted = [...entries].sort(
     (a, b) =>
       Number(a.digest.test.status === 'passed') - Number(b.digest.test.status === 'passed') ||
-      a.digest.test.title.localeCompare(b.digest.test.title) ||
-      a.name.localeCompare(b.name),
+      cmp(a.digest.test.title, b.digest.test.title) ||
+      cmp(a.name, b.name),
   );
   const failed = sorted.filter((e) => e.digest.errors.length);
+  const count = (status: string) => entries.filter((e) => e.digest.test.status === status).length;
 
   // Одинаковая первая ошибка в одном месте кода у нескольких трейсов — вероятно, общая причина
   const groups = new Map<string, IndexEntry[]>();
@@ -41,12 +43,12 @@ export function renderIndex(entries: IndexEntry[], ext: 'json' | 'md'): string {
   }
   const repeated = [...groups.entries()]
     .filter(([, items]) => items.length > 1)
-    .sort(([ka, a], [kb, b]) => b.length - a.length || ka.localeCompare(kb));
+    .sort(([ka, a], [kb, b]) => b.length - a.length || cmp(ka, kb));
 
   const out = [
     '# Playwright run digest',
     '',
-    `${entries.length} traces: ${failed.length} failed, ${entries.length - failed.length} passed. ${REPORT_NOTE[ext]}`,
+    `${entries.length} traces: ${failed.length} failed, ${count('passed')} passed${count('unknown') ? `, ${count('unknown')} unknown` : ''}. ${REPORT_NOTE[ext]}`,
   ];
   if (repeated.length) {
     out.push('', '## Same first error in several traces', '');

@@ -1,6 +1,7 @@
 import { open, readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { unzipSync } from 'fflate';
+import { cmp } from './digest.ts';
 import { isContextTrace } from './read-trace.ts';
 
 export interface FoundTrace {
@@ -11,7 +12,8 @@ export interface FoundTrace {
 
 export interface FindResult {
   traces: FoundTrace[];
-  skipped: string[]; // zip-архивы, которые не являются трейсами
+  skipped: { path: string; reason: string }[]; // zip-архивы, которые не являются трейсами или не читаются
+  missing: string[]; // пути из аргументов, которых нет
 }
 
 const isTraceFile = (name: string) => name === 'test.trace' || isContextTrace(name);
@@ -57,12 +59,17 @@ export async function isTraceZip(file: string): Promise<boolean> {
 // на любой глубине. Порядок стабилен: записи папок сортируются.
 export async function findTraces(inputs: string[]): Promise<FindResult> {
   const traces: { path: string; kind: FoundTrace['kind'] }[] = [];
-  const skipped: string[] = [];
+  const skipped: FindResult['skipped'] = [];
+  const missing: string[] = [];
 
   async function visit(p: string, explicit: boolean): Promise<void> {
-    const info = await stat(p);
+    const info = await stat(p).catch(() => undefined);
+    if (!info) {
+      missing.push(p);
+      return;
+    }
     if (info.isDirectory()) {
-      const entries = (await readdir(p, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
+      const entries = (await readdir(p, { withFileTypes: true })).sort((a, b) => cmp(a.name, b.name));
       if (entries.some((e) => e.isFile() && isTraceFile(e.name))) {
         traces.push({ path: p, kind: 'dir' });
         return;
@@ -74,24 +81,32 @@ export async function findTraces(inputs: string[]): Promise<FindResult> {
       return;
     }
     // Файл, указанный явно, разбираем как есть — ошибку формата покажет разбор
-    if (explicit || (await isTraceZip(p))) traces.push({ path: p, kind: 'zip' });
-    else skipped.push(p);
+    if (explicit) {
+      traces.push({ path: p, kind: 'zip' });
+      return;
+    }
+    // Найденный при обходе архив проверяем по оглавлению; битый не должен ронять весь прогон
+    const isTrace = await isTraceZip(p).catch((error: unknown) => (error instanceof Error ? error.message : String(error)));
+    if (isTrace === true) traces.push({ path: p, kind: 'zip' });
+    else skipped.push({ path: p, reason: isTrace === false ? 'not a Playwright trace' : `unreadable zip: ${isTrace}` });
   }
 
   for (const input of inputs) await visit(input, true);
-  return { traces: withUniqueNames(traces), skipped };
+  return { traces: withUniqueNames(traces), skipped, missing };
 }
 
 // Имя отчёта: имя архива или папки; у test-results/<тест>/trace.zip — имя папки теста.
-// Совпадения получают суффикс -2, -3… в порядке обхода.
+// Совпадения получают суффикс -2, -3… в порядке обхода. Регистр не учитываем:
+// на macOS и Windows Login.json и login.json — один файл.
 function withUniqueNames(traces: { path: string; kind: FoundTrace['kind'] }[]): FoundTrace[] {
   const used = new Set<string>(['index']); // index.md — сводка прогона
   return traces.map((t) => {
     let base = path.basename(t.path).replace(/\.zip$/i, '');
-    if (base === 'trace') base = path.basename(path.dirname(t.path));
+    // resolve: у `trace.zip` из текущей папки dirname — «.», и имя вышло бы «..json»
+    if (base === 'trace') base = path.basename(path.dirname(path.resolve(t.path)));
     let name = base;
-    for (let i = 2; used.has(name); i++) name = `${base}-${i}`;
-    used.add(name);
+    for (let i = 2; used.has(name.toLowerCase()); i++) name = `${base}-${i}`;
+    used.add(name.toLowerCase());
     return { ...t, name };
   });
 }

@@ -33,13 +33,21 @@ const table = (headers: string[], rows: (string | number | undefined)[][]) =>
 interface Section {
   title: string;
   total: number;
+  dropped?: number; // строки, отброшенные лимитами при разборе (Digest.omitted)
   keep: 'first' | 'last';
   render: (n: number) => string;
 }
 
-function section<T>(title: string, items: T[], keep: Section['keep'], toText: (items: T[]) => string): Section {
+function section<T>(
+  title: string,
+  items: T[],
+  keep: Section['keep'],
+  toText: (items: T[]) => string,
+  dropped?: number,
+): Section {
   return {
     title,
+    dropped,
     total: items.length,
     keep,
     render: (n) => toText(keep === 'last' ? items.slice(items.length - n) : items.slice(0, n)),
@@ -48,7 +56,9 @@ function section<T>(title: string, items: T[], keep: Section['keep'], toText: (i
 
 function sectionBlock(s: Section, n: number): string {
   const omitted = s.total - n;
-  const note = omitted ? `\n\n_${omitted} ${s.keep === 'last' ? 'earlier' : 'more'} rows omitted to fit the budget_` : '';
+  const budgetNote = omitted ? `\n\n_${omitted} ${s.keep === 'last' ? 'earlier' : 'more'} rows omitted to fit the budget_` : '';
+  const limitNote = s.dropped ? `\n\n_${s.dropped} more rows dropped by limits_` : '';
+  const note = budgetNote + limitNote;
   return `\n## ${s.title}\n\n${s.render(n)}${note}\n`;
 }
 
@@ -113,12 +123,8 @@ function errorsBlock(d: Digest, complement: boolean): string {
       const alreadyShown = [...markedLines(s.excerpt)].some((line) => shown.has(line));
       if (!alreadyShown) out.push(`Source \`${s.file}:${s.line}\`:\n${fence(s.excerpt)}`);
     }
-    if (!complement && e.pageSnapshot) {
-      const p = e.pageSnapshot;
-      const note = p.truncated ? ` (first ${p.text.split('\n').length} of ${p.totalLines} lines)` : '';
-      out.push(`Page ARIA snapshot at this error${note}:\n${fence(p.text, 'yaml')}`);
-    }
   });
+  if (d.omitted?.errors) out.push(`_${d.omitted.errors} more errors omitted (limit ${d.errors.length})_`);
   return out.join('\n\n');
 }
 
@@ -137,15 +143,22 @@ function factSections(d: Digest): Section[] {
         ['first at', 'count', 'method', 'status', 'url', 'near'],
         items.map((r) => [sec(r.atMs), r.count, r.method, r.status, r.url, nearLabel(r.nearError)]),
       ),
+      d.omitted?.failedRequests,
     ),
     section('Console errors and page errors', d.console, 'first', (items) =>
       table(
         ['first at', 'count', 'level', 'text', 'near'],
         items.map((c) => [sec(c.atMs), c.count, c.level, c.text, nearLabel(c.nearError)]),
       ),
+      d.omitted?.console,
     ),
-    section('Earlier errors that did not fail the test', d.caughtErrors, 'last', (items) =>
-      table(['first at', 'count', 'action', 'error'], items.map((e) => [sec(e.firstAtMs), e.count, e.action, e.message])),
+    section(
+      'Earlier errors that did not fail the test',
+      d.caughtErrors,
+      'last',
+      (items) =>
+        table(['first at', 'count', 'action', 'error'], items.map((e) => [sec(e.firstAtMs), e.count, e.action, e.message])),
+      d.omitted?.caughtErrors,
     ),
     section('Failed test steps and the steps right before them', d.steps, 'last', (items) =>
       items

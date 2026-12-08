@@ -9,8 +9,8 @@ const LIMITS = {
   failedRequests: 20,
   console: 20,
   caughtErrors: 10,
+  errors: 20, // финальные ошибки: при soft-проверках в цикле их могут быть сотни
   stepContext: 2, // сколько шагов перед упавшим оставить в дереве шагов
-  snapshotLines: 200,
   messageChars: 1500,
   textChars: 300,
   urlChars: 200,
@@ -25,7 +25,7 @@ export interface Digest {
   source: { file: string; sha256: string };
   test: {
     title: string;
-    status: 'failed' | 'passed';
+    status: 'failed' | 'passed' | 'unknown'; // unknown — в трейсе нет test.trace (трейс без раннера)
     durationMs: number;
     timeoutMs?: number;
     playwrightVersion?: string;
@@ -37,7 +37,6 @@ export interface Digest {
     atMs?: number;
     stack: string[];
     sources: { file: string; line: number; excerpt: string }[];
-    pageSnapshot?: PageSnapshot; // ARIA-снапшот страницы в момент этой ошибки
   }[];
   lastActions: { atMs: number; durationMs: number; step?: string; title: string; error?: string }[];
   // action — действие с локатором: без него непонятно, что именно не дождалось
@@ -52,12 +51,8 @@ export interface Digest {
   // error-context.md из трейса как есть (переводы строк — LF): его дополняет наш отчёт
   errorContext?: string;
   stats: { steps: number; actions: number; requests: number };
-}
-
-export interface PageSnapshot {
-  text: string;
-  totalLines: number;
-  truncated: boolean;
+  // Сколько записей отброшено лимитами (только ненулевые); нет поля — ничего не отброшено
+  omitted?: { errors?: number; caughtErrors?: number; failedRequests?: number; console?: number };
 }
 
 interface Step {
@@ -78,10 +73,36 @@ const TEST_TIMEOUT = /^Test timeout of \d+ms exceeded/;
 const stripAnsi = (s: string) => s.replace(/\u001b\[[0-9;]*m/g, '');
 const firstLine = (s: string) => s.split('\n')[0].trim();
 const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}…` : s);
-const cleanMessage = (s: string | undefined) => clip(stripAnsi(s ?? '').trim(), LIMITS.messageChars);
 const ms = (value: number) => Math.round(value);
+// Сравнение по кодам символов: localeCompare зависит от локали машины, а вывод должен быть детерминирован
+export const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-const SENSITIVE_PARAM = /token|secret|pass|pwd|code|key|nonce|session|sig|auth|jwt|ticket/i;
+// Чувствительное имя параметра: проверяем слова целиком (access_token, apiKey, session-id),
+// чтобы не маскировать keyword, postcode, design
+const SENSITIVE_WORDS = new Set(
+  'token secret pass password passwd pwd code key apikey nonce session sessionid sid sig signature auth jwt ticket otp'.split(' '),
+);
+const isSensitiveParam = (name: string) =>
+  name
+    .split(/[^A-Za-z0-9]+|(?<=[a-z])(?=[A-Z])/)
+    .some((word) => SENSITIVE_WORDS.has(word.toLowerCase()));
+
+// Маскирует значения чувствительных параметров в любом тексте: `?token=abc` → `?token=***`.
+// Нужно для названий действий, ошибок и консоли — там URL встречаются и без схемы.
+function maskParams(text: string): string {
+  return text.replace(/([?&])([^=&\s#"'`]+)=([^&\s#"'`)]*)/g, (all, sep: string, name: string) =>
+    isSensitiveParam(name) ? `${sep}${name}=***` : all,
+  );
+}
+
+// Поле для секрета: значение Fill/Type в него не показываем
+const SECRET_FIELD = /pass|pwd|secret|token|otp|pin\b|cvv|cvc|card/i;
+function maskAction(title: string, subtitle?: string): string {
+  const masked = subtitle && SECRET_FIELD.test(subtitle) ? title.replace(/^(Fill|Type|Press sequentially) ".*"$/s, '$1 "***"') : title;
+  return maskParams(subtitle ? `${masked} ${subtitle}` : masked);
+}
+
+const cleanMessage = (s: string | undefined) => maskParams(clip(stripAnsi(s ?? '').trim(), LIMITS.messageChars));
 
 // Маскирует значения чувствительных query-параметров и логин:пароль в URL
 export function sanitizeUrl(raw: string): string {
@@ -94,7 +115,7 @@ export function sanitizeUrl(raw: string): string {
   url.username = '';
   url.password = '';
   for (const key of [...url.searchParams.keys()]) {
-    if (SENSITIVE_PARAM.test(key)) url.searchParams.set(key, '***');
+    if (isSensitiveParam(key)) url.searchParams.set(key, '***');
   }
   return clip(url.toString(), LIMITS.urlChars);
 }
@@ -149,40 +170,6 @@ function sourceExcerpt(text: string, line: number): string {
   return result.join('\n');
 }
 
-// --- снимки страницы из error-context ---
-
-// Убирает пустые обёртки `- generic:` и сдвигает их детей на уровень выше
-function collapseGenericWrappers(lines: string[]): string[] {
-  const result: string[] = [];
-  const removedIndents: number[] = [];
-  for (const line of lines) {
-    const indent = line.length - line.trimStart().length;
-    while (removedIndents.length && indent <= (removedIndents.at(-1) as number)) removedIndents.pop();
-    if (line.trim() === '- generic:') {
-      removedIndents.push(indent);
-      continue;
-    }
-    result.push(' '.repeat(Math.max(0, indent - 2 * removedIndents.length)) + line.trimStart());
-  }
-  return result;
-}
-
-// error-context.md кладёт ARIA-снапшот в секцию `# Page snapshot`,
-// а при нескольких ошибках — отдельным yaml-блоком после каждой ошибки
-export function extractPageSnapshots(markdown: string): PageSnapshot[] {
-  const beforeSource = markdown.split(/^# Test source/m)[0];
-  return [...beforeSource.matchAll(/```yaml\r?\n([\s\S]*?)\r?\n```/g)].map((match) => {
-    // ref-ы нужны только живому браузеру; в разборе после прогона это шум
-    const raw = match[1].replace(/ \[ref=[^\]]+\]/g, '').split(/\r?\n/);
-    const lines = collapseGenericWrappers(raw).map((l) => clip(l.trimEnd(), LIMITS.textChars));
-    return {
-      text: lines.slice(0, LIMITS.snapshotLines).join('\n'),
-      totalLines: lines.length,
-      truncated: lines.length > LIMITS.snapshotLines,
-    };
-  });
-}
-
 // --- основная функция ---
 
 // Принимает содержимое trace.zip или источник (например, распакованную папку — dirSource)
@@ -202,7 +189,7 @@ export function digestTrace(input: Uint8Array | TraceSource, fileName: string): 
         id: e.callId,
         parentId: e.parentId,
         method: e.method ?? '',
-        title: e.subtitle ? `${e.title ?? ''} ${e.subtitle}` : (e.title ?? ''),
+        title: maskAction(e.title ?? '', e.subtitle),
         start: e.startTime ?? 0,
         end: e.startTime ?? 0,
       });
@@ -214,7 +201,7 @@ export function digestTrace(input: Uint8Array | TraceSource, fileName: string): 
       if (e.error?.message) step.error = cleanMessage(e.error.message);
     }
   }
-  const stepList = [...steps.values()].sort((a, b) => a.start - b.start || a.id.localeCompare(b.id));
+  const stepList = [...steps.values()].sort((a, b) => a.start - b.start || cmp(a.id, b.id));
   const leaves = stepList.filter((s) => LEAF_METHODS.has(s.method));
   const nearestTestStep = (step: Step): string | undefined => {
     for (let p = step.parentId && steps.get(step.parentId); p; p = p.parentId && steps.get(p.parentId)) {
@@ -224,8 +211,9 @@ export function digestTrace(input: Uint8Array | TraceSource, fileName: string): 
   };
 
   // Финальные ошибки теста
-  const finalErrors = raw.testEvents.filter((e) => e.type === 'error');
-  const finalMessages = new Set(finalErrors.map((e) => cleanMessage(e.message)));
+  const allFinalErrors = raw.testEvents.filter((e) => e.type === 'error');
+  const finalMessages = new Set(allFinalErrors.map((e) => cleanMessage(e.message)));
+  const finalErrors = allFinalErrors.slice(0, LIMITS.errors);
   const allFrames = [
     ...finalErrors.flatMap((e) => e.stack ?? []),
     ...raw.testEvents.flatMap((e) => (Array.isArray(e.stack) ? e.stack : [])),
@@ -242,30 +230,25 @@ export function digestTrace(input: Uint8Array | TraceSource, fileName: string): 
     .map((a) => raw.attachments.get(a.file as string))
     .filter((text): text is string => !!text)
     .at(-1);
-  const snapshots = errorContext ? extractPageSnapshots(errorContext) : [];
-  // Снапшот на каждую ошибку; если число не совпало — единственный снапшот относится к последней
-  const snapshotFor = (index: number) =>
-    snapshots.length === finalErrors.length
-      ? snapshots[index]
-      : index === finalErrors.length - 1
-        ? snapshots.at(-1)
-        : undefined;
-
   // Окна вокруг упавших действий: по ним события сети и консоли связываются с ошибками
   const errorWindows: { error: number; from: number; to: number }[] = [];
   const afterHooks = stepList.find((s) => !s.parentId && s.method === 'hook' && s.title === 'After Hooks');
+  // Шаги, уже отданные ошибкам: у soft-ошибок с одинаковым текстом — каждой своё действие
+  const usedSteps = new Set<Step>();
   const errors: Digest['errors'] = finalErrors.map((e, index) => {
     const message = cleanMessage(e.message);
-    // Время ошибки — конец самого раннего листового шага с тем же текстом ошибки
+    // Время ошибки — конец самого раннего ещё не занятого листового шага с тем же текстом ошибки
+    const exact = (s: Step) => s.error === message && !usedSteps.has(s);
     const failedStep =
-      leaves.find((s) => s.error === message) ??
-      stepList.find((s) => s.error === message) ??
+      leaves.find(exact) ??
+      stepList.find(exact) ??
       // Таймаут теста: своего шага нет — момент таймаута = начало After Hooks (раннер сдался и запустил очистку).
       // Прерванное действие завершается позже, и очистка не должна попасть в последние действия.
       (TEST_TIMEOUT.test(message) ? afterHooks : undefined) ??
       // Без After Hooks — прерванное действие, в ошибке которого есть этот текст
       (firstLine(message) ? leaves.find((s) => s.error?.includes(firstLine(message))) : undefined);
     // Для таймаута ошибка — момент, а не интервал: берём начало After Hooks
+    if (failedStep && failedStep !== afterHooks) usedSteps.add(failedStep);
     const span = failedStep && failedStep === afterHooks ? { start: afterHooks.start, end: afterHooks.start } : failedStep;
     if (span) {
       errorWindows.push({
@@ -283,7 +266,6 @@ export function digestTrace(input: Uint8Array | TraceSource, fileName: string): 
         const text = raw.sources.get(createHash('sha1').update(f.file).digest('hex'));
         return text ? [{ file: relPath(f.file), line: f.line, excerpt: sourceExcerpt(text, f.line) }] : [];
       }),
-      pageSnapshot: snapshotFor(index),
     };
   });
 
@@ -305,14 +287,16 @@ export function digestTrace(input: Uint8Array | TraceSource, fileName: string): 
       error: s.error ? firstLine(s.error) : undefined,
     }));
 
-  const caughtErrors = groupBy(
+  const caughtGroups = groupBy(
     leaves
       .filter((s) => s.error && !finalMessages.has(s.error))
       .map((s) => ({ atMs: rel(s.end), action: clip(s.title, LIMITS.textChars), message: firstLine(s.error as string) })),
     (e) => `${e.action}\n${e.message}`,
   )
-    .sort((a, b) => a.atMs - b.atMs || a.action.localeCompare(b.action))
-    .slice(0, LIMITS.caughtErrors)
+    .sort((a, b) => a.atMs - b.atMs || cmp(a.action, b.action));
+  // При переполнении оставляем последние — они ближе к падению
+  const caughtErrors = caughtGroups
+    .slice(-LIMITS.caughtErrors)
     .map(({ atMs, count, action, message }) => ({ firstAtMs: atMs, count, action, message }));
 
   const requests = raw.network
@@ -323,38 +307,51 @@ export function digestTrace(input: Uint8Array | TraceSource, fileName: string): 
       url: sanitizeUrl(n.request.url),
       durationMs: ms(n.time),
     }))
-    .sort((a, b) => a.atMs - b.atMs || a.url.localeCompare(b.url));
+    .sort((a, b) => a.atMs - b.atMs || cmp(a.url, b.url));
 
   // Запросы без ответа (status -1) обычно оборваны навигацией — оставляем только рядом с ошибкой
-  const failedRequests = groupBy(
+  const failedGroups = groupBy(
     requests.filter((r) => r.status >= 400 || (r.status <= 0 && nearErrorOf([r.atMs]) !== undefined)),
     (r) => `${r.method} ${r.status} ${r.url}`,
-  )
-    .slice(0, LIMITS.failedRequests)
-    .map(({ atMs, method, status, url, count, times }) => ({
-      atMs,
-      method,
-      status,
-      url,
-      count,
-      nearError: nearErrorOf(times),
-    }));
+  ).map(({ atMs, method, status, url, count, times }) => ({
+    atMs,
+    method,
+    status,
+    url,
+    count,
+    nearError: nearErrorOf(times),
+  }));
+  const failedRequests = nearFirst(failedGroups, LIMITS.failedRequests);
 
   const consoleEntries = raw.contextEvents
     .flatMap((e: TraceEvent) => {
       if (e.type === 'console' && (e.messageType === 'error' || e.messageType === 'warning')) {
-        return [{ atMs: rel(e.time ?? 0), level: e.messageType, text: clip(stripAnsi(e.text ?? ''), LIMITS.textChars) }];
+        return [{ atMs: rel(e.time ?? 0), level: e.messageType, text: maskParams(clip(stripAnsi(e.text ?? ''), LIMITS.textChars)) }];
       }
       if (e.type === 'event' && e.method === 'pageError') {
         const text = e.params?.error?.error?.message ?? '';
-        return [{ atMs: rel(e.time ?? 0), level: 'pageerror', text: clip(stripAnsi(text), LIMITS.textChars) }];
+        return [{ atMs: rel(e.time ?? 0), level: 'pageerror', text: maskParams(clip(stripAnsi(text), LIMITS.textChars)) }];
       }
       return [];
     })
-    .sort((a, b) => a.atMs - b.atMs || a.text.localeCompare(b.text));
-  const consoleGroups = groupBy(consoleEntries, (c) => `${c.level} ${c.text}`)
-    .slice(0, LIMITS.console)
-    .map(({ atMs, level, text, count, times }) => ({ atMs, level, text, count, nearError: nearErrorOf(times) }));
+    .sort((a, b) => a.atMs - b.atMs || cmp(a.text, b.text));
+  const consoleAll = groupBy(consoleEntries, (c) => `${c.level} ${c.text}`).map(({ atMs, level, text, count, times }) => ({
+    atMs,
+    level,
+    text,
+    count,
+    nearError: nearErrorOf(times),
+  }));
+  const consoleGroups = nearFirst(consoleAll, LIMITS.console);
+
+  // Сколько отброшено лимитами — чтобы потеря данных не была молчаливой
+  const omittedCounts = {
+    errors: allFinalErrors.length - finalErrors.length,
+    caughtErrors: caughtGroups.length - caughtErrors.length,
+    failedRequests: failedGroups.length - failedRequests.length,
+    console: consoleAll.length - consoleGroups.length,
+  };
+  const omittedEntries = Object.entries(omittedCounts).filter(([, n]) => n > 0);
 
   // Структура теста: test.step любой глубины и хуки верхнего уровня
   const depthOf = (step: Step) => {
@@ -392,7 +389,7 @@ export function digestTrace(input: Uint8Array | TraceSource, fileName: string): 
     source: { file: fileName, sha256: source.sha256() },
     test: {
       title: toPosix(libraryOptions.find((o) => o.title)?.title ?? fileName),
-      status: errors.length ? 'failed' : 'passed',
+      status: !runnerOptions ? 'unknown' : errors.length ? 'failed' : 'passed',
       durationMs: rel(lastStepEnd),
       timeoutMs: runnerOptions?.testTimeout,
       playwrightVersion: runnerOptions?.playwrightVersion ?? libraryOptions[0]?.playwrightVersion,
@@ -407,7 +404,14 @@ export function digestTrace(input: Uint8Array | TraceSource, fileName: string): 
     steps: outline,
     errorContext: errorContext?.replace(/\r\n/g, '\n'),
     stats: { steps: stepList.length, actions: leaves.length, requests: requests.length },
+    omitted: omittedEntries.length ? Object.fromEntries(omittedEntries) : undefined,
   };
+}
+
+// Лимит без потери главного: сначала записи рядом с ошибкой, затем остальные; порядок — по времени
+function nearFirst<T extends { nearError?: number }>(items: T[], limit: number): T[] {
+  const chosen = new Set([...items.filter((x) => x.nearError), ...items.filter((x) => !x.nearError)].slice(0, limit));
+  return items.filter((x) => chosen.has(x));
 }
 
 // Верхний кадр стека (где упало) и первый кадр из файла теста (какой шаг теста)
@@ -417,8 +421,7 @@ function pickSourceFrames(frames: StackFrame[]): StackFrame[] {
   return [top, spec].filter((f, i, all): f is StackFrame => !!f && all.findIndex((x) => x === f) === i);
 }
 
-// JSON отчёта для файла: снимок страницы убираем — он уже есть в errorContext целиком
+// JSON отчёта для файла
 export function digestToJson(d: Digest): string {
-  const errors = d.errorContext ? d.errors.map(({ pageSnapshot: _, ...rest }) => rest) : d.errors;
-  return `${JSON.stringify({ ...d, errors }, null, 2)}\n`;
+  return `${JSON.stringify(d, null, 2)}\n`;
 }

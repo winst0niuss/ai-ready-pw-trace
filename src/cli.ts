@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -17,7 +16,7 @@ const USAGE = `Usage: node src/cli.ts <trace.zip | trace dir | artifacts dir>...
   (html-report/data, test-results): traces are found at any depth, other zips are skipped.
   The report is the trace's own error-context.md plus facts it lacks.
   --budget-kb  size limit of the facts part in .md; error-context.md is not counted (default ${DEFAULT_BUDGET_BYTES / 1024})
-  --stdout     print Markdown to stdout instead of writing files
+  --stdout     print reports to stdout instead of writing files
 `;
 
 const { values, positionals } = parseArgs({
@@ -33,7 +32,7 @@ const { values, positionals } = parseArgs({
 
 if (values.help || !positionals.length) {
   console.log(USAGE);
-  process.exit(positionals.length ? 0 : 1);
+  process.exit(values.help ? 0 : 1);
 }
 
 const budgetBytes = Math.round(Number(values['budget-kb']) * 1024);
@@ -48,27 +47,29 @@ if (format !== 'json' && format !== 'md') {
   process.exit(1);
 }
 
-const { traces, skipped } = await findTraces(positionals);
-for (const file of skipped) console.log(`${file}: skipped, not a Playwright trace`);
+// Служебные сообщения — в stderr: в режиме --stdout в stdout идёт только отчёт
+const { traces, skipped, missing } = await findTraces(positionals);
+for (const s of skipped) console.error(`${s.path}: skipped, ${s.reason}`);
+for (const p of missing) console.error(`${p}: not found`);
 if (!traces.length) {
   console.error('No Playwright traces found.');
   process.exit(1);
 }
 
-let failed = 0;
+let failed = missing.length;
 const entries: IndexEntry[] = [];
 for (const trace of traces) {
   try {
     const fileName = path.basename(trace.path);
     const digest =
       trace.kind === 'dir' ? digestTrace(dirSource(trace.path), fileName) : digestTrace(await readFile(trace.path), fileName);
-    const markdown = renderMarkdown(digest, { budgetBytes: budgetBytes });
+    // Один отчёт на трейс: JSON (по умолчанию) или Markdown
+    const report = format === 'json' ? digestToJson(digest) : renderMarkdown(digest, { budgetBytes: budgetBytes });
     if (values.stdout) {
-      process.stdout.write(markdown);
+      // JSON в stdout — по объекту на строку, чтобы поток из нескольких трейсов можно было разобрать
+      process.stdout.write(format === 'json' ? `${JSON.stringify(digest)}\n` : report);
       continue;
     }
-    // Один файл на трейс: JSON (по умолчанию) или Markdown
-    const report = format === 'json' ? digestToJson(digest) : markdown;
     const reportFile = path.join(values.out, `${trace.name}.${format}`);
     await mkdir(values.out, { recursive: true });
     await writeFile(reportFile, report);

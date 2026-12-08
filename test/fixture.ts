@@ -117,3 +117,29 @@ export function buildTrace({ withErrorContext = true, softErrorWithSameStack = f
     'resources/abc.jpeg': new Uint8Array([0xff, 0xd8, 0xff, 0]),
   });
 }
+
+// Минимальный trace.zip из произвольных событий — для пограничных случаев
+export function zipTrace(parts: { test?: object[]; context?: object[]; network?: object[] }): Uint8Array {
+  return zipSync({
+    ...(parts.test ? { 'test.trace': ndjson(parts.test) } : {}),
+    '0-trace.trace': ndjson(parts.context ?? []),
+    '0-trace.network': ndjson(parts.network ?? []),
+  });
+}
+
+// Шаг раннера: пара событий before/after
+export function step(
+  id: string,
+  method: string,
+  title: string,
+  start: number,
+  end: number,
+  extra: { parentId?: string; subtitle?: string; error?: string } = {},
+): object[] {
+  return [
+    { type: 'before', callId: id, stepId: id, parentId: extra.parentId, startTime: start, class: 'Test', method, title, subtitle: extra.subtitle, params: {}, stack: [] },
+    { type: 'after', callId: id, endTime: end, ...(extra.error ? { error: { message: extra.error } } : {}) },
+  ];
+}
+
+export const runnerOptions = { version: 9, type: 'context-options', origin: 'testRunner', playwrightVersion: '1.63.0', monotonicTime: 0, testTimeout: 30000 };
