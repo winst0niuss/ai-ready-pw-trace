@@ -1,0 +1,22 @@
+{
+  "name": "pw-trace-dinner",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Детерминированно превращает Playwright trace.zip в компактный отчёт для LLM-агента",
+  "type": "module",
+  "engines": {
+    "node": ">=23.6"
+  },
+  "scripts": {
+    "digest": "node src/cli.ts",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^6.0.3"
+  }
+}

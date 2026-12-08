@@ -1,0 +1,28 @@
+# pw-trace-dinner
+
+CLI: Playwright `trace.zip` → компактный Markdown/JSON для LLM-агента. Описание и запуск — `README.md`.
+
+## Команды
+
+- `npm test` — `node:test`; `test/real-traces.test.ts` работает на локальной `traces/*.zip` и пропускается без неё.
+- `npm run typecheck` — `tsc --noEmit`.
+- `npm run digest -- traces/` — сгенерировать отчёты в `trace-digests/`.
+
+## Правила
+
+- Вывод должен быть детерминированным: никаких `Date.now()` и случайностей, у всех сортировок есть вторичный ключ. Проверяется тестами.
+- В вывод не попадают бинарные данные, DOM, заголовки и тела запросов. Новые поля добавляй с лимитом в `LIMITS` (`src/digest.ts`).
+- `traces/` и `trace-digests/` — данные реального проекта, в git не попадают (`.gitignore`).
+- Node запускает `.ts` напрямую (type stripping): только стираемый синтаксис (без `enum`, `namespace`, parameter properties), импорты с расширением `.ts`.
+- TypeScript закреплён на 6.x: хук проверки качества использует JS API компилятора (`ts.sys`, `readConfigFile`), которого нет в нативном TypeScript 7.
+
+## Формат trace v9 (Playwright 1.63) — грабли
+
+- `test.trace` — шаги раннера: `before`/`after` по `callId`, `parentId` строит дерево, `method` ∈ `pw:api | expect | test.step | hook | fixture | test.attach`. Локатор действия лежит в `subtitle`, а не в `title`.
+- Финальные ошибки — события `type: "error"` в `test.trace` (при soft-assert их несколько). `after.error` есть и у пойманных ошибок, и у родительских шагов с тем же текстом.
+- В стеках встречаются псевдо-пути (`project#chromium`): при вычислении корня проекта учитываются только абсолютные пути.
+- `N-trace.trace` — события браузерного контекста. Самые тяжёлые строки (`frame-snapshot`, `screencast-frame`, `log`, `input`) отбрасываются по префиксу строки без `JSON.parse`.
+- `N-trace.network` — записи `resource-snapshot` в формате HAR плюс `_monotonicTime` и `_resourceType`; status `-1` — запрос без ответа.
+- Монотонное время в `test.trace`, `N-trace.trace` и сети на одной шкале; ноль — `monotonicTime` из `context-options` раннера.
+- `src/<sha1(абсолютный путь)>.<ext>` — исходники из стека.
+- Вложение `error-context` (text/markdown): ARIA-снапшот лежит либо в секции `# Page snapshot` (одна ошибка, не `expect`), либо отдельным ```` ```yaml ```` блоком после каждой ошибки в `# Error details`. Секцию `# Test source` не читаем.
