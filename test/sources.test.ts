@@ -25,7 +25,7 @@ function unzipTo(zip: Uint8Array, dir: string): void {
 
 test('распакованный трейс в папке разбирается так же, как zip', () => {
   const zip = buildTrace();
-  const dir = mkdtempSync(path.join(tmpdir(), 'pw-dinner-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'ai-ready-pw-trace-'));
   unzipTo(zip, dir);
 
   const fromZip = digestTrace(zip, 'trace.zip');
@@ -40,7 +40,7 @@ test('распакованный трейс в папке разбирается
 });
 
 test('CLI находит трейсы во вложенных папках артефактов и пропускает посторонние zip', () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'pw-dinner-artifacts-'));
+  const root = mkdtempSync(path.join(tmpdir(), 'ai-ready-pw-trace-artifacts-'));
   const put = (rel: string, data: Uint8Array) => {
     mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
     writeFileSync(path.join(root, rel), data);
@@ -86,7 +86,7 @@ test('CLI находит трейсы во вложенных папках ар�
 });
 
 test('CLI: trace.zip из текущей папки получает имя папки, а не «..»', () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'pw-dinner-cwd-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'ai-ready-pw-trace-cwd-'));
   writeFileSync(path.join(dir, 'trace.zip'), buildTrace());
   const r = cli(['trace.zip', '--out', 'out'], dir);
   assert.equal(r.status, 0, r.stderr);
@@ -94,7 +94,7 @@ test('CLI: trace.zip из текущей папки получает имя па
 });
 
 test('CLI: битый zip среди артефактов пропускается, несуществующий путь — короткая ошибка', () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'pw-dinner-broken-'));
+  const root = mkdtempSync(path.join(tmpdir(), 'ai-ready-pw-trace-broken-'));
   writeFileSync(path.join(root, 'ok.zip'), buildTrace());
   // Сигнатура конца архива указывает за пределы файла
   writeFileSync(path.join(root, 'broken.zip'), Buffer.from([0x50, 0x4b, 0x05, 0x06, ...new Array(18).fill(0xff)]));
@@ -110,7 +110,7 @@ test('CLI: битый zip среди артефактов пропускаетс
 });
 
 test('CLI: --stdout выдаёт только отчёт в выбранном формате, служебные строки — в stderr', () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'pw-dinner-stdout-'));
+  const root = mkdtempSync(path.join(tmpdir(), 'ai-ready-pw-trace-stdout-'));
   writeFileSync(path.join(root, 'a.zip'), buildTrace());
   writeFileSync(path.join(root, 'junk.zip'), zipSync({ 'readme.txt': strToU8('x') }));
   const json = cli([root, '--stdout']);
@@ -126,7 +126,7 @@ test('CLI: --help завершается с кодом 0, запуск без а
 });
 
 test('CLI: имена отчётов уникальны без учёта регистра, ссылки с пробелами работают', () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'pw-dinner-names-'));
+  const root = mkdtempSync(path.join(tmpdir(), 'ai-ready-pw-trace-names-'));
   for (const rel of ['A/Login.zip', 'B/login.zip', 'C/my trace.zip']) {
     mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
     writeFileSync(path.join(root, rel), buildTrace());

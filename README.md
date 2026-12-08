@@ -1,4 +1,4 @@
-# pw-trace-dinner
+# ai-ready-pw-trace
 
 Детерминированно превращает трейсы Playwright в компактные отчёты для LLM-агента. Из архива на 10–30 МБ получается отчёт на 10–30 КБ, а на весь прогон — сводка `index.md`. Сам инструмент LLM не вызывает и в сеть не ходит.
 
@@ -15,8 +15,8 @@
 Нужен Node.js ≥ 23.6: он запускает TypeScript без сборки. Пакет не публикуется в npm и через `npm i -g` не ставится, потому что Node не исполняет `.ts` из `node_modules`. Устанавливается клонированием:
 
 ```bash
-git clone https://github.com/winst0niuss/pw-trace-dinner.git
-cd pw-trace-dinner
+git clone https://github.com/winst0niuss/ai-ready-pw-trace.git
+cd ai-ready-pw-trace
 npm install
 ```
 
@@ -28,7 +28,7 @@ npm run digest -- path/to/trace.zip --stdout  # отчёт в stdout, напри
 npm run digest -- artifacts/ --out out/       # другая папка для результатов
 npm run digest -- artifacts/ --format md      # Markdown на каждый трейс вместо JSON
 npm run digest -- artifacts/ --format md --budget-kb 8  # лимит нашей части .md (по умолчанию 16 КБ)
-node /path/to/pw-trace-dinner/src/cli.ts test-results/   # из каталога другого проекта
+node /path/to/ai-ready-pw-trace/src/cli.ts test-results/   # из каталога другого проекта
 ```
 
 На вход принимаются:

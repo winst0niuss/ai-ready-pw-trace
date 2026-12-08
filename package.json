@@ -1,12 +1,12 @@
 {
-  "name": "pw-trace-dinner",
+  "name": "ai-ready-pw-trace",
   "version": "0.1.0",
   "private": true,
-  "description": "Детерминированно превращает трейсы Playwright в компактные отчёты для LLM-агента",
+  "description": "Deterministic Playwright trace digests for AI agents: error-context plus the facts it lacks",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/winst0niuss/pw-trace-dinner.git"
+    "url": "git+https://github.com/winst0niuss/ai-ready-pw-trace.git"
   },
   "type": "module",
   "engines": {

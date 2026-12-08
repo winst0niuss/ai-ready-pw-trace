@@ -1,4 +1,4 @@
-# pw-trace-dinner
+# ai-ready-pw-trace
 
 CLI: Playwright `trace.zip` → компактный Markdown/JSON для LLM-агента. Описание и запуск — `README.md`.
 

@@ -177,7 +177,7 @@ export function renderMarkdown(d: Digest, options: RenderOptions = {}): string {
   // Есть error-context.md — он идёт первым без изменений, мы дописываем только недостающее
   if (d.errorContext) {
     const ctx = d.errorContext.endsWith('\n') ? d.errorContext : `${d.errorContext}\n`;
-    const intro = `\n# Trace facts (pw-trace-dinner)\n\nFacts from the same trace that the sections above do not contain.\n\n${testSummary(d)}\n\n${errorsBlock(d, true)}\n`;
+    const intro = `\n# Trace facts (ai-ready-pw-trace)\n\nFacts from the same trace that the sections above do not contain.\n\n${testSummary(d)}\n\n${errorsBlock(d, true)}\n`;
     return ctx + appendWithinBudget(intro, factSections(d), budget);
   }
 
